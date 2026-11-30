@@ -1227,6 +1227,10 @@ Util::addStyle(OCA\BoudicaAi\AppInfo\Application::APP_ID, 'boudicaai-main');
         <div class="services-overlay-body">
             <div class="rag-body open" id="ragUploadPanel">
 
+                <!-- Which assistant uses these files (2026-11-30): a site admin uploaded here,
+                     then asked their public website, which has its own knowledge. -->
+                <p class="kb-scope-note" style="font-size:12.5px;line-height:1.45;opacity:0.75;margin:0 0 10px;">Files here are your organisation's own knowledge: Boudica uses them to answer people in your organisation (who can use each file depends on its folder). They are not used by a public website your organisation runs; a website has its own knowledge, managed on its admin page.</p>
+
                 <!-- Drop zone -->
                 <div class="rag-drop-zone" id="ragDropZone">
                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle;margin-right:6px;opacity:0.55"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
