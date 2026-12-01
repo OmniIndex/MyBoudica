@@ -153,6 +153,8 @@ script('boudicaagent', 'src/main');
                           placeholder="e.g. When a customer emails about an order, look the order up and tell the right person: the warehouse for damaged or wrong items, accounts for payment problems, and me for anything else."></textarea>
                 <div class="fb-describe-row">
                     <button id="flowDescribeBtn" class="btn btn-primary">Draft it for me</button>
+                    <button id="flowPhotoBtn" class="btn" title="Take or choose a photo of a flow you drew on paper or a whiteboard">From a photo</button>
+                    <input id="flowPhotoInput" type="file" accept="image/*" capture="environment" class="hidden">
                     <span id="flowDescribeStatus" class="fb-help"></span>
                 </div>
             </div>

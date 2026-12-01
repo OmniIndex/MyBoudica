@@ -1008,6 +1008,52 @@
         }
     }
 
+    // ── From a photo (2026-12-01): a hand-drawn flow, read on this server ─
+    // The vision service (opt-in) reads the photo; the steps it read go into
+    // the describe box for the person to check and correct, then "Draft it
+    // for me" works as usual. The photo is made smaller here first.
+    function shrinkPhoto(file, maxSide = 1600) {
+        return new Promise((resolve, reject) => {
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            img.onload = () => {
+                const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.round(img.width * scale);
+                canvas.height = Math.round(img.height * scale);
+                canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                URL.revokeObjectURL(url);
+                resolve(canvas.toDataURL('image/jpeg', 0.85).split(',')[1]);
+            };
+            img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That file is not a photo Boudica can open.')); };
+            img.src = url;
+        });
+    }
+
+    async function readSketch(file) {
+        showError(''); showNote('');
+        const input = $('flowDescribeInput');
+        const btn = $('flowPhotoBtn');
+        const status = $('flowDescribeStatus');
+        if (!file) return;
+        if (input && input.value.trim() && !global.confirm('Replace the description in the box with what Boudica reads from the photo?')) return;
+        btn.disabled = true;
+        if (status) status.textContent = 'Boudica is reading your drawing on your own server… this can take a minute.';
+        try {
+            const image = await shrinkPhoto(file);
+            const r = await Api().flows('read_sketch', { image_base64: image });
+            if (input) { input.value = r.steps || ''; input.focus(); }
+            showNote('Boudica read your drawing. Check the steps in the box and correct anything it misread, then press "Draft it for me".');
+        } catch (e) {
+            showError(e.message || String(e));
+        } finally {
+            btn.disabled = false;
+            if (status) status.textContent = '';
+            const fileInput = $('flowPhotoInput');
+            if (fileInput) fileInput.value = '';
+        }
+    }
+
     async function loadDraft(d, notes) {
         state = freshState();
         state.agent = { agent_id: 0, agent_name: d.agent_name || '', display_name: d.display_name || '',
@@ -1436,6 +1482,8 @@
         $('flowDeleteBtn')?.addEventListener('click', deleteFlow);
         $('flowTestBtn')?.addEventListener('click', testRun);
         $('flowDescribeBtn')?.addEventListener('click', draftFromText);
+        $('flowPhotoBtn')?.addEventListener('click', () => $('flowPhotoInput')?.click());
+        $('flowPhotoInput')?.addEventListener('change', (e) => readSketch(e.target.files && e.target.files[0]));
         $('flowPicker')?.addEventListener('change', async (e) => {
             const v = e.target.value;
             if (!v) return;
