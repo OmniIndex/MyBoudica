@@ -194,13 +194,19 @@ async function handleAuthSuccess(user) {
 
         // Check for a scheduled maintenance restart (non-blocking) - see
         // showMaintenanceBanner()'s comment below and chat-api.js's
-        // getMaintenanceStatus(). Checked once per login, matching "banner push
-        // to all users when they logged in" rather than continuous polling.
-        app.api.getMaintenanceStatus().then(data => {
+        // getMaintenanceStatus(). At sign-in and then every 2 minutes
+        // (2026-12-01: a model switch from the admin portal can be scheduled
+        // only 5 minutes ahead, so people already in chat must see it too).
+        // A cancelled restart takes its banner away.
+        const checkMaintenance = () => app.api.getMaintenanceStatus().then(data => {
             if (data) {
                 showMaintenanceBanner(data);
+            } else {
+                document.getElementById('maintenanceBanner')?.remove();
             }
         });
+        checkMaintenance();
+        setInterval(checkMaintenance, 2 * 60 * 1000);
 
         // Load remote settings in the background.  Apply them and refresh the UI
         // only if there is actually something to restore, then enable ongoing sync.
