@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+    <id>boudicanarrate</id>
+    <name>Boudica Narrate</name>
+    <summary>A voice-over for your screen recordings, written and spoken on your own server.</summary>
+    <description><![CDATA[
+Upload a screen recording, add a short description and your notes (typed, or
+recorded while you talk over the video), and Boudica writes and speaks a
+narration line for each part of it. Check every line in the editor - when it
+starts and what it says - preview it with the video, re-speak any line, and
+download the finished video with subtitles.
+
+Everything runs on your own Boudica server (narrate service). The narration
+is marked as AI-generated speech in the video file.
+    ]]></description>
+    <version>0.1.0</version>
+    <licence>agpl</licence>
+    <author>OmniIndex</author>
+    <namespace>BoudicaNarrate</namespace>
+    <category>multimedia</category>
+    <bugs>https://omniindex.io</bugs>
+
+    <dependencies>
+        <nextcloud min-version="27" max-version="34"/>
+    </dependencies>
+
+    <navigations>
+        <navigation>
+            <name>Boudica Narrate</name>
+            <route>boudicanarrate.page.index</route>
+            <icon>app.svg</icon>
+            <order>13</order>
+        </navigation>
+    </navigations>
+</info>
