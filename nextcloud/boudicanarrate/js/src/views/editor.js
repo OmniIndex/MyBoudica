@@ -84,6 +84,8 @@
         duration = project.video.duration || 0;
         lines = project.lines.slice().sort((a, b) => a.start - b.start);
         $('bnEditorTitle').textContent = project.title || project.video.name;
+        const used = (project.settings || {}).lang_used;
+        $('bnEditorLang').textContent = used && B.NarrateLanguageName ? 'Narration in ' + B.NarrateLanguageName(used) : '';
         const vol = (project.settings || {}).orig_volume;
         $('bnOrigVol').value = vol == null ? 0.35 : vol;
         $('bnVideo').volume = parseFloat($('bnOrigVol').value);

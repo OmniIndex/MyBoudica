@@ -95,6 +95,10 @@ script('boudicanarrate', 'src/main');
                 </div>
                 <p id="bnVoiceNote" class="bn-muted"></p>
 
+                <label class="bn-label" for="bnLang">Narration language</label>
+                <select id="bnLang"><option value="">Same as my notes</option></select>
+                <p class="bn-muted bn-small">Your notes can be in any language: Boudica translates them when the narration language is different.</p>
+
                 <div class="bn-actions">
                     <button id="bnStartBtn" class="bn-btn bn-primary">Write the voice-over</button>
                     <span id="bnSetupStatus" class="bn-muted"></span>
@@ -114,6 +118,7 @@ script('boudicanarrate', 'src/main');
             <div>
                 <button class="bn-back bn-btn" data-go="projects" aria-label="Back">&larr; All voice-overs</button>
                 <h1 id="bnEditorTitle"></h1>
+                <span id="bnEditorLang" class="bn-muted"></span>
             </div>
             <div class="bn-head-actions">
                 <button id="bnToSetupBtn" class="bn-btn">Notes and voice</button>

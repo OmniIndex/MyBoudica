@@ -25,6 +25,7 @@
     async function voiceNote() {
         try {
             const v = await B.NarrateApi.call('voice/info', {});
+            fillLanguages(v.languages || []);
             const own = document.querySelector('input[name="bnVoice"][value="own"]');
             own.disabled = !v.own;
             if (!v.own && own.checked) document.querySelector('input[name="bnVoice"][value="house"]').checked = true;
@@ -35,6 +36,32 @@
             B.Narrate.error(err);
         }
     }
+
+    /** Language names in the reader's own language, from the browser (no list of our own). */
+    function languageName(code) {
+        try {
+            return new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }).of(code) || code;
+        } catch (e) { return code; }
+    }
+
+    function fillLanguages(codes) {
+        const sel = $('bnLang');
+        const want = project && project.settings ? (project.settings.language || '') : sel.value;
+        sel.innerHTML = '';
+        const same = document.createElement('option');
+        same.value = '';
+        same.textContent = 'Same as my notes';
+        sel.appendChild(same);
+        codes.map((c) => [c, languageName(c)]).sort((a, b) => a[1].localeCompare(b[1])).forEach(([c, name]) => {
+            const o = document.createElement('option');
+            o.value = c;
+            o.textContent = name;
+            sel.appendChild(o);
+        });
+        sel.value = codes.includes(want) ? want : '';
+    }
+
+    B.NarrateLanguageName = languageName;
 
     function notesAudioState() {
         const s = project && project.settings ? project.settings : {};
@@ -178,6 +205,7 @@
                 notes_text: $('bnNotes').value,
                 names: $('bnNames').value,
                 voice: voiceChoice(),
+                language: $('bnLang').value,
             };
             if (pendingAudio) {
                 body.notes_audio = await B.NarrateApi.base64Of(pendingAudio.blob);

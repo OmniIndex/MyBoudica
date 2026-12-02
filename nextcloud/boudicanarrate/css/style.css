@@ -100,3 +100,4 @@
   .bn-setup-grid, .bn-editor-grid { grid-template-columns: 1fr; }
   .bn-player { position: static; }
 }
+.bn-setup-form select { width: 100%; max-width: 340px; }
