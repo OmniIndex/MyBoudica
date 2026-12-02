@@ -23,6 +23,18 @@
     const buffers = new Map();             // line id -> { version, buffer }
     const active = new Map();              // line id -> AudioBufferSourceNode now playing
     let raf = 0, pollTimer = null, exportUrls = [];
+    let base = null, syncTimer = null;     // video time + audio clock when the lines were scheduled
+    let videoReady = false, audioReady = false, lastT = -1, stalled = false;
+
+    // Play stays off until the video can play through and every spoken line is
+    // here: pressed earlier, the video stalled while the voices ran on (user, ts-1).
+    function readyState(msg) {
+        const ok = videoReady && audioReady;
+        const btn = $('bnPlayBtn');
+        btn.disabled = !ok;
+        if (!ok && $('bnVideo').paused) btn.textContent = msg || (!videoReady ? 'Getting the video...' : 'Getting the narration...');
+        else if ($('bnVideo').paused) btn.textContent = 'Play with narration';
+    }
 
     // ── helpers ───────────────────────────────────────────────────────────
     function api(name, body) { return B.NarrateApi.call(name, Object.assign({ id: project.id }, body || {})); }
@@ -87,6 +99,8 @@
     }
 
     async function loadAudio() {
+        audioReady = false;
+        readyState();
         for (const l of lines) {
             if (!l.spoken || !l.dur) continue;
             const have = buffers.get(l.id);
@@ -96,10 +110,13 @@
                 const c = audioCtx();
                 const buffer = await c.decodeAudioData(await blob.arrayBuffer());
                 buffers.set(l.id, { version: l.version, buffer });
+                if (!$('bnVideo').paused) schedule();             // arrived while the preview was playing
             } catch (err) {
                 console.warn('[BoudicaNarrate] line audio', l.id, err);
             }
         }
+        audioReady = true;
+        readyState();
     }
 
     function audioCtx() {
@@ -287,27 +304,57 @@
         active.clear();
     }
 
+    // The redraw loop only moves the clock and playhead. Lines are NOT started
+    // from it: a browser draws rarely in a hidden or busy window, and lines
+    // then began seconds late with their start cut off (seen on ts-1,
+    // 2026-12-02). They are scheduled on the audio clock instead (schedule()).
     function tick() {
-        const v = $('bnVideo');
-        const t = v.currentTime;
+        const t = $('bnVideo').currentTime;
         $('bnClock').textContent = `${B.Narrate.clock(t)} / ${B.Narrate.clock(duration)}`;
         $('bnPlayhead').style.left = pct(t) + '%';
-        if (!v.paused && ctx) {
-            lines.forEach((l) => {
-                const b = buffers.get(l.id);
-                if (!b || !l.spoken || active.has(l.id)) return;
-                const off = t - l.start;
-                if (off >= 0 && off < b.buffer.duration - 0.05) {
-                    const src = ctx.createBufferSource();
-                    src.buffer = b.buffer;
-                    src.connect(ctx.destination);
-                    src.onended = () => { if (active.get(l.id) === src) active.delete(l.id); };
-                    src.start(0, off);
-                    active.set(l.id, src);
-                }
-            });
-        }
         raf = global.requestAnimationFrame(tick);
+    }
+
+    /** Every spoken line from now on, at its exact time on the audio clock (called when the video starts playing). */
+    function schedule() {
+        const v = $('bnVideo');
+        if (!ctx || v.paused) return;
+        stopVoices();
+        const t = v.currentTime, now = ctx.currentTime;
+        base = { t, now };
+        lines.forEach((l) => {
+            const b = buffers.get(l.id);
+            if (!b || !l.spoken) return;
+            const off = t - l.start;
+            if (off >= b.buffer.duration - 0.05) return;          // already over
+            const src = ctx.createBufferSource();
+            src.buffer = b.buffer;
+            src.connect(ctx.destination);
+            src.onended = () => { if (active.get(l.id) === src) active.delete(l.id); };
+            if (off >= 0) src.start(now, off);                     // in progress: from the right point
+            else src.start(now - off);                             // later: at its start time
+            active.set(l.id, src);
+        });
+    }
+
+    // The video can stall without saying so (seen on ts-1: stuck at 0:00 for ~4 s
+    // after "playing"). Four times a second, compare where the video really is
+    // with where the scheduled lines expect it; more than 0.3 s apart -> schedule again.
+    function keepInStep() {
+        clearInterval(syncTimer);
+        syncTimer = setInterval(() => {
+            const v = $('bnVideo');
+            if (v.paused || !ctx || !base) return;
+            // Not moving (buffering or a slow machine): voices stop and wait.
+            if (v.currentTime === lastT) {
+                if (!stalled) { stalled = true; stopVoices(); }
+                return;
+            }
+            lastT = v.currentTime;
+            if (stalled) { stalled = false; schedule(); return; }  // moving again: from where it is
+            const expected = base.t + (ctx.currentTime - base.now) * (v.playbackRate || 1);
+            if (Math.abs(v.currentTime - expected) > 0.3) schedule();
+        }, 250);
     }
 
     function seek(t) {
@@ -323,6 +370,10 @@
 
     async function play(forcePlay) {
         const v = $('bnVideo');
+        if (!(videoReady && audioReady)) {
+            B.Narrate.error(new Error('Still getting the video and narration from the server - Play works as soon as they are here.'));
+            return;
+        }
         await audioCtx().resume();
         if (!v.paused && !forcePlay) { v.pause(); return; }
         v.volume = parseFloat($('bnOrigVol').value);
@@ -405,9 +456,14 @@
             const v = $('bnVideo');
             $('bnPlayBtn').addEventListener('click', () => play(false));
             v.addEventListener('play', () => { $('bnPlayBtn').textContent = 'Pause'; });
-            v.addEventListener('pause', () => { $('bnPlayBtn').textContent = 'Play with narration'; stopVoices(); });
+            v.addEventListener('pause', () => { stopVoices(); clearInterval(syncTimer); readyState(); });
             v.addEventListener('seeking', stopVoices);
-            v.addEventListener('click', () => play(false));
+            v.addEventListener('waiting', stopVoices);             // buffering: the video stops, so do the voices
+            v.addEventListener('playing', () => { schedule(); keepInStep(); });   // on start and after buffering
+            v.addEventListener('seeked', () => { if (!v.paused) schedule(); });
+            v.addEventListener('canplaythrough', () => { videoReady = true; readyState(); });
+            v.addEventListener('emptied', () => { videoReady = false; readyState(); });
+            v.addEventListener('click', () => { if (videoReady && audioReady) play(false); });
             $('bnOrigVol').addEventListener('input', (e) => {
                 v.volume = parseFloat(e.target.value);
                 $('bnOrigPct').textContent = Math.round(v.volume * 100) + '%';
@@ -430,12 +486,17 @@
             buffers.clear();
             $('bnExportCard').classList.add('hidden');
             load(id).catch((err) => App.error(err));
-            App.videoUrl(id).then((url) => { $('bnVideo').src = url; }).catch((err) => App.error(err));
+            videoReady = false; audioReady = false; lastT = -1; stalled = false;
+            readyState();
+            App.videoUrl(id, (f) => readyState(`Getting the video... ${Math.round(f * 100)}%`))
+                .then((url) => { $('bnVideo').src = url; })
+                .catch((err) => App.error(err));
             cancelAnimationFrame(raf);
             raf = global.requestAnimationFrame(tick);
         },
         leave() {
             cancelAnimationFrame(raf);
+            clearInterval(syncTimer);
             clearTimeout(pollTimer);
             $('bnVideo').pause();
             stopVoices();

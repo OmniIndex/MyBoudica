@@ -64,15 +64,15 @@
 .bn-tl-line { position: absolute; top: 0; height: 36px; box-sizing: border-box; border-radius: 6px; padding: 0 6px; min-width: 18px;
   font-size: 12px; font-weight: 600; line-height: 36px; color: #fff; cursor: grab; overflow: hidden; white-space: nowrap; }
 .bn-tl-line.bn-dragging { cursor: grabbing; outline: 2px solid var(--color-main-text); z-index: 2; }
-.bn-tl-line.bn-ok { background: var(--color-primary-element); }
-.bn-tl-line.bn-warn { background: var(--color-warning, #c28900); color: #1a1a1a; }  /* dark text: white on gold was too faint */
-.bn-tl-line.bn-bad { background: var(--color-error); }
+.bn-tl-line.bn-ok { background: #2d7b41; }  /* fixed colours: theme variables vary (gold primary, pale success) */
+.bn-tl-line.bn-warn { background: #e0a800; color: #1a1a1a; }
+.bn-tl-line.bn-bad { background: #c9302c; }
 .bn-playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--color-main-text); pointer-events: none; left: 0; }
 .bn-legend { display: flex; gap: 16px; margin-top: 8px; font-size: 12px; }
 .bn-sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
-.bn-sw.bn-ok { background: var(--color-primary-element); }
-.bn-sw.bn-warn { background: var(--color-warning, #c28900); }
-.bn-sw.bn-bad { background: var(--color-error); }
+.bn-sw.bn-ok { background: #2d7b41; }
+.bn-sw.bn-warn { background: #e0a800; }
+.bn-sw.bn-bad { background: #c9302c; }
 
 .bn-lines-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .bn-line { border: 1px solid var(--color-border); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
@@ -80,9 +80,9 @@
 .bn-line-no { font-weight: 700; min-width: 18px; }
 .bn-line-time { width: 78px; font-variant-numeric: tabular-nums; text-align: center; }
 .bn-fit { font-size: 12px; padding: 2px 8px; border-radius: 10px; }
-.bn-fit.bn-ok { color: var(--color-success-text, var(--color-success)); }
-.bn-fit.bn-warn { color: #1a1a1a; background: var(--color-warning, #c28900); font-weight: 600; }  /* dark text: white on gold was too faint */
-.bn-fit.bn-bad { color: #fff; background: var(--color-error); }
+.bn-fit.bn-ok { color: #2d7b41; font-weight: 600; }
+.bn-fit.bn-warn { color: #1a1a1a; background: #e0a800; font-weight: 600; }  /* dark text: white on gold was too faint */
+.bn-fit.bn-bad { color: #fff; background: #c9302c; }
 .bn-line-text { width: 100%; box-sizing: border-box; margin-top: 8px; resize: vertical; font-size: 15px; }
 .bn-line-notes { margin-top: 4px; }
 

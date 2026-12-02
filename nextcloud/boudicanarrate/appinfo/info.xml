@@ -14,7 +14,7 @@ download the finished video with subtitles.
 Everything runs on your own Boudica server (narrate service). The narration
 is marked as AI-generated speech in the video file.
     ]]></description>
-    <version>0.1.0</version>
+    <version>0.1.4</version>
     <licence>agpl</licence>
     <author>OmniIndex</author>
     <namespace>BoudicaNarrate</namespace>
