@@ -228,13 +228,55 @@
     // through one prompt; the selection is always given in full).
     const MAX_QUESTION_FILE_CHARS = 24000;
 
+    // Project files given with a question (besides the open file): at most
+    // this many, and this much text in all. Until the project index (step 3)
+    // exists, this is how a question about the whole project gets answered.
+    const MAX_OVERVIEW_FILES = 12;
+    const MAX_OVERVIEW_CHARS = 20000;
+    const MAX_LISTED_FILES = 150;
+    const MARKER_FILES = ['CMakeLists.txt', 'Makefile', 'package.json', 'tsconfig.json', 'pyproject.toml', 'setup.py',
+        'requirements.txt', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'Cargo.toml', 'go.mod'];
+    const TEXT_FILE_RE = /\.(c|cc|cpp|cxx|h|hh|hpp|hxx|py|js|mjs|cjs|ts|tsx|jsx|java|kt|go|rs|rb|php|cs|sh|bash|bat|cmd|ps1|sql|json|ya?ml|toml|ini|cfg|md|txt|rst|html|css|xml|gradle|cmake)$/i;
+    const SOURCE_FILE_RE = /\.(c|cc|cpp|cxx|h|hh|hpp|hxx|py|js|mjs|cjs|ts|tsx|jsx|java|kt|go|rs|rb|php|cs|sh|bash|bat|cmd|ps1|sql)$/i;
+
+    /**
+     * Which project files to read for a question, most telling first: the
+     * files the question is about (intent.js), the README, the build files,
+     * then source files nearest the top (main/index/app first). The open
+     * file is given separately. Only text files.
+     * @param {string[]} files - the project's files (fileSearch.listProjectFiles)
+     * @param {{named?: string[], open?: string|null}} [opts]
+     * @returns {string[]}
+     */
+    function pickOverviewFiles(files, { named = [], open = null } = {}) {
+        const known = new Set(files || []);
+        const picked = [];
+        const add = (p) => {
+            if (!p || !known.has(p) || p === open || picked.includes(p)) return;
+            if (TEXT_FILE_RE.test(p) || MARKER_FILES.includes(p.split('/').pop())) picked.push(p);
+        };
+        for (const p of named) add(p);
+        for (const p of files || []) if (!p.includes('/') && /^readme(\.(md|markdown|txt|rst))?$/i.test(p)) add(p);
+        for (const name of MARKER_FILES) add(name);
+        const depth = (p) => p.split('/').length;
+        const entry = (p) => (/^(main|index|app|__main__|program|server|cli)\./i.test(p.split('/').pop()) ? 0 : 1);
+        const sources = (files || []).filter((p) => SOURCE_FILE_RE.test(p) && !/(^|\/)(tests?|spec|__tests__)\//i.test(p))
+            .sort((a, b) => depth(a) - depth(b) || entry(a) - entry(b) || a.localeCompare(b));
+        for (const p of sources) add(p);
+        return picked.slice(0, MAX_OVERVIEW_FILES);
+    }
+
     /**
      * A question (intent.js decided nothing should be written): answered in
-     * the chat, with the file it is about and the selected lines, if any.
+     * the chat, with the project's file list, the file it is about and the
+     * selected lines, and (context.overview) other project files that say
+     * what the project is.
      * @param {object} [context]
      * @param {string} [context.path]
      * @param {string} [context.content]
      * @param {{startLine: number, endLine: number, text: string}} [context.selection]
+     * @param {string[]} [context.files] - every file in the project
+     * @param {Array<{path: string, content: string}>} [context.overview] - read by the caller, in pickOverviewFiles order
      */
     function buildQuestionPrompt(stack, status, question, context = {}) {
         const languages = (status.languages || []).join(', ');
@@ -248,6 +290,23 @@
                 ? `\nThe file ${context.path} (line numbers for reference):\n${numbered}\n`
                 : `\nThe file ${context.path} is open; it is too long to include in full.\n`;
         }
+        const files = Array.isArray(context.files) ? context.files : null;
+        const listBlock = files
+            ? `- Files (${files.length}${files.length > MAX_LISTED_FILES ? `, first ${MAX_LISTED_FILES} shown` : ''}):\n` +
+              (files.length ? files.slice(0, MAX_LISTED_FILES).map((p) => `  ${p}`).join('\n') : '  (none)') + '\n'
+            : `- Files: ${status.files ?? '?'}\n`;
+        let overviewBlock = '';
+        let room = MAX_OVERVIEW_CHARS;
+        const shown = [];
+        for (const f of context.overview || []) {
+            if (room < 400 || typeof f.content !== 'string') break;
+            const text = f.content.length <= room ? f.content : `${f.content.slice(0, room)}\n[... the rest of ${f.path} is not shown]`;
+            room -= text.length;
+            shown.push(`=== ${f.path} ===\n${text}`);
+        }
+        if (shown.length) {
+            overviewBlock = `\nContents of some project files:\n${shown.join('\n\n')}\n`;
+        }
         const selectionBlock = context.selection
             ? `\nThe person selected lines ${context.selection.startLine}-${context.selection.endLine}${context.path ? ` of ${context.path}` : ''}:\n${context.selection.text}\n`
             : '';
@@ -257,12 +316,15 @@
             `person's question. Nothing will be written to their files from this answer, so do not present ` +
             `a whole rewritten file: explain, and show only short code snippets where they help. If they ` +
             `will need a change made, say what it would be; they can ask for it.\n` +
-            `Do not browse the web, fetch URLs or perform any actions. Answer in the language of the question.\n\n` +
+            `Do not browse the web, fetch URLs or perform any actions. Answer in the language of the question.\n` +
+            `Base the answer on the files shown below. If it needs a file whose contents are not shown, say which ` +
+            `file the person should open and ask about; never guess what an unshown file contains.\n\n` +
             `Project:\n` +
             `- Name: ${status.name || 'unknown'}\n` +
             `- Languages: ${languages}\n` +
-            `- Files: ${status.files ?? '?'}\n` +
+            listBlock +
             fileBlock +
+            overviewBlock +
             selectionBlock +
             `\nQuestion: ${question}`
         );
@@ -317,6 +379,7 @@
         buildEditPrompt,
         buildPlanningPrompt,
         buildQuestionPrompt,
+        pickOverviewFiles,
         cleanCodeResponse,
     };
 })(window);

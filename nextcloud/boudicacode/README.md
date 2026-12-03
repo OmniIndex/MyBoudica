@@ -515,3 +515,13 @@ file picker as a promise; the New project dialog uses it too).
   switch right after a "new"/import refresh used to lose to the old
   project's listing).
 
+## Project questions see the project (0.8.2)
+
+`PromptBuilder.pickOverviewFiles()` + `buildQuestionPrompt(..., {files,
+overview})`: a question gets the project's file list (first 150) and up to
+12 files / 20,000 characters, in this order: files intent.js named, the
+root README, build/marker files, source files nearest the top
+(main/index/app first, tests left out). `_quickStatus()` counts every
+project file (it counted only the top folder and reported 0 on ts-1 for a
+three-file project, 2026-12-03). A stopgap until the project index (step 3).
+

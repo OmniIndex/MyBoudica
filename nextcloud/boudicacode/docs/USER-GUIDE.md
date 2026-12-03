@@ -17,6 +17,13 @@ is one, and tells you in the chat what came in and what was left out.
 Projects inside other folders now show up in the project list too.
 See [Importing existing code](#importing-existing-code).
 
+**Questions about the whole project (0.8.2).** A question now comes with
+the project's file list and the files that say what it is: the README,
+build files (`CMakeLists.txt`, `package.json`, ...), any file you name,
+then the main source files, up to about 20,000 characters. Before this,
+"summarise this project" with no file open was answered without seeing
+any file. For a large project, open the file you mean or name it.
+
 ## What's New (0.7.0)
 
 **Questions never change your files.** Boudica now works out what each

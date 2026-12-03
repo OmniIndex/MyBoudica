@@ -437,6 +437,7 @@
                 bubble,
                 path,
                 selection: path && path === openFile ? selection : null,
+                named: intent.files.slice(1),
             });
         }
 
@@ -445,12 +446,25 @@
          * about and the selected lines. With a file open, the answer offers
          * "Change <file> instead" in case the question was really a request.
          */
-        async _answerQuestion(text, { stack, status, bubble, path = null, selection = null }) {
+        async _answerQuestion(text, { stack, status, bubble, path = null, selection = null, named = [] }) {
             const content = path ? await this._currentContent(path) : null;
+            // The whole project is in view, not only the open file: its file
+            // list, and the files that say what it is (README, build files,
+            // the files the question names, main sources), within a budget.
+            const files = AppState.getProjectRoot() ? await this._projectFiles() : null;
+            const overview = [];
+            if (files) {
+                for (const p of PromptBuilder.pickOverviewFiles(files, { named, open: content !== null ? path : null })) {
+                    const fileText = await this._currentContent(p);
+                    if (typeof fileText === 'string' && !fileText.includes('\u0000')) overview.push({ path: p, content: fileText });
+                }
+            }
             const prompt = PromptBuilder.buildQuestionPrompt(stack, status, text, {
                 path: content !== null ? path : undefined,
                 content: content !== null ? content : undefined,
                 selection: selection || undefined,
+                files: files || undefined,
+                overview,
             });
             this._setMessage(bubble, '…', true);
             try {
@@ -468,7 +482,7 @@
             } catch (err) {
                 const { text: msg, tone } = this._describeError(err, "Couldn't reach Boudica");
                 if (tone === 'error') {
-                    this._setMessageWithRetry(bubble, msg, tone, () => this._runWithLifecycle(() => this._answerQuestion(text, { stack, status, bubble, path, selection })));
+                    this._setMessageWithRetry(bubble, msg, tone, () => this._runWithLifecycle(() => this._answerQuestion(text, { stack, status, bubble, path, selection, named })));
                 } else {
                     this._setMessage(bubble, msg, false, tone);
                 }
@@ -1378,12 +1392,14 @@
         async _quickStatus() {
             const projectRoot = AppState.getProjectRoot();
             const name = projectRoot ? projectRoot.split('/').pop() : '(home)';
-            let files = 0;
-            try {
-                const entries = await this.davClient.list('');
-                files = entries.filter((e) => !e.isDirectory && !e.name.startsWith('.')).length;
-            } catch (err) {
-                // leave files at 0 — a broken listing shouldn't block chat
+            // Every file in the project (the same list intent.js gets). It used
+            // to count only the top folder's files, and on ts-1 (2026-12-03)
+            // reported 0 for a project with three, so the model said the
+            // project was empty.
+            let files = '?';
+            if (projectRoot) {
+                const list = await this._projectFiles();
+                if (list.length) files = list.length;
             }
             const { stack } = await this._detectStack(null);
             return { name, files, languages: stack ? [stack] : [] };
