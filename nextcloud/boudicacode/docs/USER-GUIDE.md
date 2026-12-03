@@ -7,6 +7,35 @@ working directly on your Nextcloud files.
 
 ---
 
+## What's New (0.7.0)
+
+**Questions never change your files.** Boudica now works out what each
+message wants, in any language: a **question** (an explanation, advice,
+a review, "is there a way to...") is answered in the chat and nothing is
+written; a **change** to existing files, or a **new file**, is prepared
+for you to check. If Boudica took a request for a question, the answer
+has a **Change *file* instead** button.
+
+**You see every change before it is saved.** A change to one file opens
+in the editor as a review tab (⇄): the file as it is now on the left,
+Boudica's version on the right, changes highlighted. **You can type in
+the right-hand side** to fix anything before saving. **Apply** saves it,
+**Discard** drops it, **Next change** jumps between changes, and
+**Inline** shows both in one column (it switches by itself when the
+editor is narrow). The same change also appears as a card in the chat,
+with **Ask for changes** to have Boudica revise it. One message can
+change up to three files; those open from the card's **Review in
+editor**, one tab per file. Closing a review tab keeps the proposal in
+the chat.
+
+**Questions see your code.** A question is sent with the file it is
+about (normally the open one) and the lines you have selected, so "what
+does this do?" and "why is this slow?" are answered about your code.
+Select some lines first and a change request is about those lines.
+
+If a file changed after Boudica proposed something (you edited it
+meanwhile), Apply tells you and asks before replacing your edit.
+
 ## What's New (0.6.0)
 
 - **Project memory.** Boudica now remembers things for each project, in
@@ -89,22 +118,21 @@ Boudica Code combines three things you'd normally juggle separately:
 
 ### Talking to Boudica
 
-Two ways to ask for something. **Just describe it in plain language**
-— with a file open, your message is treated as an edit request against
-that file; with no file open, an imperative message like *"build a
-REST API that..."* is treated as a request to create something, while
-a genuine question like *"what's a good approach for..."* gets a
-discussion answer instead.
+Two ways to ask for something. **Just write it, in any language.**
+Boudica works out whether you are asking a question (answered in the
+chat, nothing is written), asking for a change to existing files (the
+open file unless you name others), or asking for a new file. Changes
+and new files come back as a review card: see **Editing safely**.
 
 Or use a **slash command** when you want to be explicit:
 
 - `/new <name> <stack>` — scaffold a brand-new project (`cpp`,
   `python`, `nodejs`, `typescript`, `java`, `bash`, `batch`) and switch
   into it. Example: `/new inventory-api python`
-- `/create <path> <description>` — generate a new file at an exact
-  path. Example: `/create src/parser.cpp a CSV line parser`
-- `/edit <description>` — rewrite the file currently open in the
-  editor.
+- `/create <path> <description>` — write a new file at an exact
+  path (shown for review first). Example: `/create src/parser.cpp a CSV line parser`
+- `/edit <description>` — change the file currently open in the
+  editor (shown for review first).
 - `/restore <path> [N]` — undo an AI edit. `N` picks how far back
   (1 = most recent, the default).
 - `/status` — a quick summary of the current project.
@@ -132,10 +160,15 @@ version is backed up automatically first — you don't have to ask.
 version…**) brings it back if the edit went the wrong way. Nothing is
 ever silently, permanently overwritten.
 
-The success message for an edit also shows a compact diff — how many
-lines were added/removed, and up to 40 of the actual changed lines —
-so you can see what changed without having to go dig up the backup
-first.
+Nothing Boudica writes is saved until you have seen it. Each change
+or new file opens as a review tab in the editor (one file) and appears
+as a card in the chat with its diff. Edit the proposed side in the
+review tab if something is not quite right: what you see there is what
+Apply saves. **Apply** (in the tab or the card) saves every file of the
+proposal and backs up the ones that existed, **Discard** saves nothing,
+**Ask for changes** revises it. If the file changed after the proposal
+was made, Apply says so and offers **Apply anyway**. "Save for next
+time" knows which proposals you applied, discarded or edited.
 
 Boudica Code also won't let unsaved work disappear quietly: closing a
 tab, or switching projects, with unsaved changes open asks for

@@ -75,6 +75,7 @@
         }
 
         _updateLabel() {
+            if (!this.labelEl) return; // project chosen at start-up, before init() built the bar; init() sets the label
             const root = AppState.getProjectRoot();
             if (!root) {
                 this.labelEl.textContent = 'No project open';

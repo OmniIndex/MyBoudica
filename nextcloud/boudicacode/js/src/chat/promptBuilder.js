@@ -16,8 +16,8 @@
  * model to return the FULL updated file rather than a unified diff.
  * The original CLI used diffs (via a ~250-line hand-rolled diff
  * applier) to save tokens against a human reviewing each hunk in a
- * terminal. Here, edits are auto-applied straight into the open
- * Monaco tab — the person sees the result live and can just Ctrl+Z —
+ * terminal. Here the app computes the diff itself (diffUtil.js) and
+ * shows it in a review card before anything is saved (proposalCard.js),
  * so a full-file response is more robust (no diff-apply failure mode)
  * at the cost of a few more tokens per edit.
  *
@@ -176,7 +176,18 @@
     }
 
     /** Simplified full-file edit prompt (see module docblock re: the diff-vs-full-file tradeoff). */
-    function buildEditPrompt(filepath, currentCode, changeDescription, stack) {
+    /**
+     * @param {object} [opts]
+     * @param {{startLine: number, endLine: number}} [opts.selection] - lines the person selected in this file: the change is about them
+     * @param {string[]} [opts.otherFiles] - the other files changed for the same request (each file is its own call)
+     */
+    function buildEditPrompt(filepath, currentCode, changeDescription, stack, opts = {}) {
+        const selectionClause = opts.selection
+            ? `The person selected lines ${opts.selection.startLine}-${opts.selection.endLine}: the change is about those lines, unless the request says otherwise.\n`
+            : '';
+        const othersClause = opts.otherFiles && opts.otherFiles.length
+            ? `The same request also changes ${opts.otherFiles.join(', ')} separately: change only what belongs in this file.\n`
+            : '';
         const preview = currentCode
             .split('\n')
             .map((line, i) => `${String(i + 1).padStart(3, ' ')}: ${line}`)
@@ -185,6 +196,8 @@
         return (
             `No Memory\n\n` +
             `Modify this ${stack} file (${filepath}) as follows:\n${changeDescription}\n\n` +
+            selectionClause +
+            othersClause +
             `You are ONLY writing source code — do not attempt to actually browse the web, fetch URLs, ` +
             `call tools, or perform any of the program's actions yourself. The finished program will do ` +
             `that itself when someone runs it later; your job is only to write the code that will do it.\n` +
@@ -208,6 +221,50 @@
             `- Files: ${status.files ?? '?'}\n\n` +
             `User question: ${question}\n\n` +
             `Provide helpful, concise advice for the project.`
+        );
+    }
+
+    // A file given with a question is cut to this much (the whole file goes
+    // through one prompt; the selection is always given in full).
+    const MAX_QUESTION_FILE_CHARS = 24000;
+
+    /**
+     * A question (intent.js decided nothing should be written): answered in
+     * the chat, with the file it is about and the selected lines, if any.
+     * @param {object} [context]
+     * @param {string} [context.path]
+     * @param {string} [context.content]
+     * @param {{startLine: number, endLine: number, text: string}} [context.selection]
+     */
+    function buildQuestionPrompt(stack, status, question, context = {}) {
+        const languages = (status.languages || []).join(', ');
+        let fileBlock = '';
+        if (context.path && typeof context.content === 'string') {
+            const numbered = context.content
+                .split('\n')
+                .map((line, i) => `${String(i + 1).padStart(3, ' ')}: ${line}`)
+                .join('\n');
+            fileBlock = numbered.length <= MAX_QUESTION_FILE_CHARS
+                ? `\nThe file ${context.path} (line numbers for reference):\n${numbered}\n`
+                : `\nThe file ${context.path} is open; it is too long to include in full.\n`;
+        }
+        const selectionBlock = context.selection
+            ? `\nThe person selected lines ${context.selection.startLine}-${context.selection.endLine}${context.path ? ` of ${context.path}` : ''}:\n${context.selection.text}\n`
+            : '';
+        return (
+            `No Memory\n\n` +
+            `You are an expert programmer helping with a ${stack} project in Boudica Code. Answer the ` +
+            `person's question. Nothing will be written to their files from this answer, so do not present ` +
+            `a whole rewritten file: explain, and show only short code snippets where they help. If they ` +
+            `will need a change made, say what it would be; they can ask for it.\n` +
+            `Do not browse the web, fetch URLs or perform any actions. Answer in the language of the question.\n\n` +
+            `Project:\n` +
+            `- Name: ${status.name || 'unknown'}\n` +
+            `- Languages: ${languages}\n` +
+            `- Files: ${status.files ?? '?'}\n` +
+            fileBlock +
+            selectionBlock +
+            `\nQuestion: ${question}`
         );
     }
 
@@ -259,6 +316,7 @@
         cleanClarifiedResponse,
         buildEditPrompt,
         buildPlanningPrompt,
+        buildQuestionPrompt,
         cleanCodeResponse,
     };
 })(window);

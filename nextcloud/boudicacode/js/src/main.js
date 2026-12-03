@@ -63,6 +63,8 @@
         // duplicating their logic — e.g. fileTree.js's "Restore previous
         // version" context-menu item reuses chatPanel's own _cmdRestore().
         BoudicaCode.chatPanel = chatPanel;
+        // The chat asks it for the selected lines (a question or change about "this part").
+        BoudicaCode.editorPanel = editorPanel;
 
         chatPanel.init();
         await editorPanel.init();

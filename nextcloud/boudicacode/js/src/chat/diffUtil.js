@@ -94,5 +94,51 @@
         return `+${added} -${removed} lines\n${body}${omitted > 0 ? `\n… and ${omitted} more changed line(s)` : ''}`;
     }
 
-    BoudicaCode.DiffUtil = { summarize };
+    /**
+     * The changes between two texts as hunks with `context` unchanged lines
+     * around each change, for the review card (chat/proposalCard.js) shown
+     * before anything is saved. Line numbers are 1-based.
+     * @returns {{added: number, removed: number, tooLarge: boolean,
+     *            hunks: Array<{lines: Array<{type: 'add'|'remove'|'context', line: string, oldNo: number|null, newNo: number|null}>}>}}
+     */
+    function hunks(oldText, newText, context = 3) {
+        const oldLines = oldText === null || oldText === undefined ? [] : String(oldText).split('\n');
+        const newLines = String(newText || '').split('\n');
+        if (oldLines.length > MAX_DIFF_LINES || newLines.length > MAX_DIFF_LINES) {
+            return { added: newLines.length, removed: oldLines.length, tooLarge: true, hunks: [] };
+        }
+        const ops = lineDiff(oldLines, newLines);
+        let oldNo = 0;
+        let newNo = 0;
+        const numbered = ops.map((op) => {
+            if (op.type !== 'add') oldNo++;
+            if (op.type !== 'remove') newNo++;
+            return { ...op, oldNo: op.type === 'add' ? null : oldNo, newNo: op.type === 'remove' ? null : newNo };
+        });
+        const added = numbered.filter((o) => o.type === 'add').length;
+        const removed = numbered.filter((o) => o.type === 'remove').length;
+
+        // Mark every line within `context` of a change, then cut runs of marked lines into hunks.
+        const keep = new Array(numbered.length).fill(false);
+        numbered.forEach((op, i) => {
+            if (op.type === 'context') return;
+            for (let k = Math.max(0, i - context); k <= Math.min(numbered.length - 1, i + context); k++) keep[k] = true;
+        });
+        const result = [];
+        let current = null;
+        numbered.forEach((op, i) => {
+            if (!keep[i]) {
+                current = null;
+                return;
+            }
+            if (!current) {
+                current = { lines: [] };
+                result.push(current);
+            }
+            current.lines.push(op);
+        });
+        return { added, removed, tooLarge: false, hunks: result };
+    }
+
+    BoudicaCode.DiffUtil = { summarize, hunks };
 })(window);

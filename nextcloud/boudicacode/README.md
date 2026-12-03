@@ -453,3 +453,38 @@ rather than in files, so only what is relevant is fetched for each request.
 Needs an engine image with `/project_memory` (boudica_slm, 2026-12-03).
 Against an older engine the panel shows the server's error and requests
 work as before without memory.
+
+## Intent and review before saving (0.7.0)
+
+Step 1 of the 2026-12-03 "more intuitive" plan (step 0 was project memory).
+
+- `js/src/chat/intent.js`: free text is classified by one model call
+  (question / change / create, the files involved, a restated
+  instruction), in any language; no word lists. Paths are checked
+  against the project (`FileSearch.listProjectFiles`): a change only to
+  existing files (at most 3), a create of an existing file becomes a
+  change, an unreadable reply is treated as a question. The restated
+  instruction replaces the clarify call for free text (`/edit` still
+  clarifies). Measured on the local 8B: 21/21 plain cases in 6 languages,
+  11/12 harder ones (Welsh "make it faster" read as a question).
+- Questions (`PromptBuilder.buildQuestionPrompt`) carry the file they are
+  about and the editor selection (`EditorPanel.getSelection`); with a
+  file open the answer offers "Change <file> instead".
+- `js/src/chat/proposalCard.js`: every create/edit (free text, `/create`,
+  `/edit`, the C++ pair) is a review card with a diff
+  (`DiffUtil.hunks`). `ChatPanel._applyProposal` checks the files did
+  not change since the proposal (editor buffer or disk), backs up
+  existing files, writes, and refuses a card from another project.
+  "Ask for changes" revises from the proposed text. A card's transcript
+  line says whether it was applied (used by "Save for next time").
+- Review in the editor (0.7.3): `EditorPanel.openReview()` shows a
+  proposal file as a review tab (`review:<card id>:<path>`, Monaco
+  `createDiffEditor`, proposed side editable, side by side or inline,
+  Apply/Discard/Next change bar). The tab and the card share the same
+  file objects: an edit in the tab is what Apply saves, and the card
+  redraws its diff ("edited by you"). A single-file proposal opens there
+  by itself; "Review in editor" opens every file. `AppState.getCurrentFilePath()`
+  is null on a review tab (no Save/Check/chat context). Review tabs close
+  when the proposal is applied, discarded or replaced, or the project
+  changes; `setReviewNote()` shows "changed since" / save errors there.
+

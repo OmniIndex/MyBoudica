@@ -88,9 +88,18 @@
             return Array.from(state.openFiles.keys());
         },
 
-        /** Convenience: null when the Home tab is active, else the active file's path. */
+        /**
+         * Convenience: the active file's path; null when the Home tab or a
+         * review tab (a proposed change shown as a diff, see editorPanel.js
+         * openReview) is active — neither is a file to save, check or edit.
+         */
         getCurrentFilePath() {
-            return state.activeTab === 'home' ? null : state.activeTab;
+            return state.activeTab === 'home' || BoudicaCode.AppState.isReviewTab(state.activeTab) ? null : state.activeTab;
+        },
+
+        /** Review tab ids start with "review:" (a top-level file literally named "review:..." would be mistaken for one). */
+        isReviewTab(tabId) {
+            return typeof tabId === 'string' && tabId.startsWith('review:');
         },
 
         /** Opens a file as a tab (or switches to it if already open) and activates it. */

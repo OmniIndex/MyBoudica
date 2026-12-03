@@ -6,7 +6,9 @@
  * and state.js.
  *
  * Tabs = AppState.getOpenFilePaths() (insertion-ordered) plus an
- * always-present 'home' tab. Each open file gets its own Monaco
+ * always-present 'home' tab, plus review tabs: a change Boudica proposed,
+ * shown in Monaco's diff editor (original | proposed, the proposed side
+ * editable) with Apply/Discard — see openReview(). Each open file gets its own Monaco
  * model, kept alive in this.models so switching tabs is instant and
  * doesn't lose scroll position/undo history. The Home tab fetches a
  * markdown doc and renders it via markdownFormatter.js.
@@ -77,6 +79,11 @@
             this.editor = null;
             this.models = new Map(); // path -> monaco.editor.ITextModel
             this.homeLoaded = false;
+            // Review tabs: "review:<card id>:<path>" -> { tabId, cardId, path, file, title,
+            // original, modified (Monaco models), onApply, onDiscard, onEdit }.
+            this.reviews = new Map();
+            this.diffEditor = null;
+            this.sideBySide = true;
 
             this._onFileOpenRequested = this._onFileOpenRequested.bind(this);
             this._onFileOpened = this._onFileOpened.bind(this);
@@ -94,6 +101,8 @@
             bus.on(EVENTS.FILE_EXTERNALLY_UPDATED, this._onFileExternallyUpdated);
             bus.on(EVENTS.FILE_SAVED, this._onDirtyOrSaved);
             bus.on(EVENTS.FILE_RENAMED, this._onFileRenamed);
+            // A proposal belongs to the project it was made in.
+            bus.on(EVENTS.PROJECT_SELECTED, () => this.closeReviews(null));
         }
 
         async init() {
@@ -151,6 +160,20 @@
                     <div class="bc-editor-body">
                         <div class="bc-editor-monaco-mount" data-role="monaco-mount"></div>
                         <div class="bc-editor-home" data-role="home-content"></div>
+                        <div class="bc-review" data-role="review" style="display:none">
+                            <div class="bc-review__bar">
+                                <div class="bc-review__title" data-role="review-title"></div>
+                                <div class="bc-review__hint">Not saved yet. You can edit the right-hand side before applying.</div>
+                                <div class="bc-review__note" data-role="review-note" hidden></div>
+                                <div class="bc-review__actions">
+                                    <button type="button" data-action="review-next" title="Go to the next change">Next change</button>
+                                    <button type="button" data-action="review-mode"></button>
+                                    <button type="button" data-action="review-discard">Discard</button>
+                                    <button type="button" data-action="review-apply" class="bc-review__apply">Apply</button>
+                                </div>
+                            </div>
+                            <div class="bc-review__diff" data-role="diff-mount"></div>
+                        </div>
                     </div>
                 </div>
             `;
@@ -158,6 +181,28 @@
             this.monacoMountEl = this.mountEl.querySelector('[data-role="monaco-mount"]');
             this.homeContentEl = this.mountEl.querySelector('[data-role="home-content"]');
             this.saveBtn = this.mountEl.querySelector('[data-action="save"]');
+            this.reviewEl = this.mountEl.querySelector('[data-role="review"]');
+            this.reviewTitleEl = this.mountEl.querySelector('[data-role="review-title"]');
+            this.diffMountEl = this.mountEl.querySelector('[data-role="diff-mount"]');
+            this.reviewModeBtn = this.mountEl.querySelector('[data-action="review-mode"]');
+            this.reviewNoteEl = this.mountEl.querySelector('[data-role="review-note"]');
+            this.reviewApplyBtn = this.mountEl.querySelector('[data-action="review-apply"]');
+            this.reviewModeBtn.addEventListener('click', () => {
+                this.sideBySide = !this.sideBySide;
+                if (this.diffEditor) this.diffEditor.updateOptions({ renderSideBySide: this.sideBySide });
+                this._updateReviewBar();
+            });
+            this.mountEl.querySelector('[data-action="review-next"]').addEventListener('click', () => {
+                if (this.diffEditor) this.diffEditor.goToDiff('next');
+            });
+            this.mountEl.querySelector('[data-action="review-apply"]').addEventListener('click', () => {
+                const review = this.reviews.get(AppState.getActiveTab());
+                if (review) review.onApply(!!review.force);
+            });
+            this.mountEl.querySelector('[data-action="review-discard"]').addEventListener('click', () => {
+                const review = this.reviews.get(AppState.getActiveTab());
+                if (review) review.onDiscard();
+            });
             this.mountEl.querySelector('[data-action="compile-check"]')
                 .addEventListener('click', () => this._runCompileCheck());
             this.mountEl.querySelector('[data-action="new-project"]')
@@ -273,12 +318,181 @@
                 this.tabsEl.appendChild(tab);
             }
 
+            for (const review of this.reviews.values()) {
+                const tab = document.createElement('div');
+                tab.className = `bc-editor-tab bc-editor-tab--review ${activeTab === review.tabId ? 'is-active' : ''}`;
+                tab.title = `Proposed change to ${review.path} (not saved yet)`;
+                tab.tabIndex = 0;
+                const label = document.createElement('span');
+                label.className = 'bc-editor-tab__label';
+                label.textContent = `⇄ ${basename(review.path)}`;
+                tab.appendChild(label);
+                const closeBtn = document.createElement('span');
+                closeBtn.className = 'bc-editor-tab__close';
+                closeBtn.textContent = '×';
+                closeBtn.title = 'Close this view (the proposal stays in the chat)';
+                closeBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    this._closeReview(review.tabId);
+                });
+                tab.appendChild(closeBtn);
+                tab.addEventListener('click', () => AppState.setActiveTab(review.tabId));
+                tab.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); AppState.setActiveTab(review.tabId); }
+                });
+                this.tabsEl.appendChild(tab);
+            }
+
             this._updateSaveButton();
         }
 
-        /** Shows either the Monaco mount or the rendered Home content, matching the active tab. */
+        // ─── Review tabs ─────────────────────────────────────────────
+
+        /**
+         * Shows a proposed change (chat/proposalCard.js) as a diff tab:
+         * the file as it is now (or empty, for a new file) beside the
+         * proposed version. The proposed side is editable; every edit is
+         * written straight into `file.after` (the object the chat card
+         * holds), so Apply saves what is on screen. Apply/Discard here do
+         * exactly what the card's buttons do. Opening the same file of the
+         * same proposal again just switches to its tab.
+         * @param {object} opts
+         * @param {string} opts.cardId
+         * @param {{path: string, before: string|null, after: string}} opts.file
+         * @param {string} opts.title
+         * @param {(force: boolean) => void} opts.onApply - force after the person saw a "changed since" note
+         * @param {() => void} opts.onDiscard
+         * @param {() => void} [opts.onEdit] - after `file.after` changed here
+         * @param {boolean} [opts.activate=true]
+         * @returns {boolean} false when the editor isn't loaded (the card still works)
+         */
+        openReview({ cardId, file, title, onApply, onDiscard, onEdit, activate = true }) {
+            if (!global.monaco || !this.editor) return false;
+            const tabId = `review:${cardId}:${file.path}`;
+            if (!this.reviews.has(tabId)) {
+                const language = languageForPath(file.path);
+                const original = global.monaco.editor.createModel(file.before === null ? '' : file.before, language);
+                const modified = global.monaco.editor.createModel(file.after, language);
+                const review = { tabId, cardId, path: file.path, file, title, original, modified, onApply, onDiscard, note: '', force: false };
+                let timer = null;
+                modified.onDidChangeContent(() => {
+                    file.after = modified.getValue();
+                    clearTimeout(timer);
+                    timer = setTimeout(() => onEdit && onEdit(), 400);
+                });
+                this.reviews.set(tabId, review);
+            }
+            if (activate) AppState.setActiveTab(tabId);
+            else this._renderTabs();
+            return true;
+        }
+
+        /** Closes the review tabs of one proposal (or of all, with null): applied, discarded, replaced or another project. */
+        closeReviews(cardId) {
+            for (const review of Array.from(this.reviews.values())) {
+                if (cardId === null || review.cardId === cardId) this._closeReview(review.tabId);
+            }
+        }
+
+        _closeReview(tabId) {
+            const review = this.reviews.get(tabId);
+            if (!review) return;
+            const wasActive = AppState.getActiveTab() === tabId;
+            // Never dispose a model still attached to the diff editor (it may be showing even when another tab was active last).
+            const shown = this.diffEditor && this.diffEditor.getModel();
+            if (shown && shown.original === review.original) this.diffEditor.setModel(null);
+            this.reviews.delete(tabId);
+            review.original.dispose();
+            review.modified.dispose();
+            if (wasActive) {
+                const openFiles = AppState.getOpenFilePaths();
+                const next = openFiles.includes(review.path)
+                    ? review.path
+                    : Array.from(this.reviews.keys()).pop() || openFiles[openFiles.length - 1] || 'home';
+                AppState.setActiveTab(next);
+            } else {
+                this._renderTabs();
+            }
+        }
+
+        /**
+         * A note on every review tab of one proposal, e.g. "setup.py changed
+         * since this was proposed"; with `force`, the bar's Apply becomes
+         * "Apply anyway". Empty text clears it.
+         */
+        setReviewNote(cardId, text, force = false) {
+            for (const review of this.reviews.values()) {
+                if (review.cardId !== cardId) continue;
+                review.note = text || '';
+                review.force = !!(text && force);
+            }
+            this._updateReviewBar();
+        }
+
+        _ensureDiffEditor() {
+            if (this.diffEditor || !global.monaco) return;
+            this.sideBySide = this.diffMountEl.clientWidth === 0 || this.diffMountEl.clientWidth >= 700;
+            this.diffEditor = global.monaco.editor.createDiffEditor(this.diffMountEl, {
+                theme: 'vs-dark',
+                automaticLayout: true,
+                fontSize: 13,
+                originalEditable: false,
+                readOnly: false,
+                renderSideBySide: this.sideBySide,
+                // Monaco switches to one column by itself below this width.
+                useInlineViewWhenSpaceIsLimited: true,
+                renderSideBySideInlineBreakpoint: 700,
+                minimap: { enabled: false },
+            });
+        }
+
+        _updateReviewBar() {
+            const review = this.reviews.get(AppState.getActiveTab());
+            if (!review) return;
+            this.reviewTitleEl.textContent = `${review.file.before === null ? 'New file' : 'Proposed change to'} ${review.path}`;
+            this.reviewNoteEl.hidden = !review.note;
+            this.reviewNoteEl.textContent = review.note;
+            this.reviewApplyBtn.textContent = review.force ? 'Apply anyway' : 'Apply';
+            this.reviewModeBtn.textContent = this.sideBySide ? 'Inline' : 'Side by side';
+            this.reviewModeBtn.title = this.sideBySide ? 'Show the changes in one column' : 'Show the file before and after side by side';
+        }
+
+        /**
+         * The lines selected in the open file, for the chat (a question or a
+         * change about "this part"): null when nothing is selected, or the
+         * selection is in another file than `path`. Whole lines, 1-based.
+         */
+        getSelection(path) {
+            if (!this.editor || !path || AppState.getCurrentFilePath() !== path) return null;
+            const sel = this.editor.getSelection();
+            if (!sel || sel.isEmpty()) return null;
+            const model = this.editor.getModel();
+            if (!model) return null;
+            const startLine = sel.startLineNumber;
+            // A selection that ends at column 1 of the next line does not include that line.
+            const endLine = sel.endColumn === 1 && sel.endLineNumber > startLine ? sel.endLineNumber - 1 : sel.endLineNumber;
+            const lines = [];
+            for (let n = startLine; n <= endLine; n++) lines.push(model.getLineContent(n));
+            return { startLine, endLine, text: lines.join('\n') };
+        }
+
+        /** Shows the Monaco mount, the rendered Home content, or a review (diff), matching the active tab. */
         _syncVisibleContent() {
             const activeTab = AppState.getActiveTab();
+
+            const review = this.reviews.get(activeTab);
+            if (review) {
+                this.monacoMountEl.style.display = 'none';
+                this.homeContentEl.style.display = 'none';
+                this.reviewEl.style.display = 'flex';
+                this._ensureDiffEditor();
+                if (this.diffEditor) {
+                    this.diffEditor.setModel({ original: review.original, modified: review.modified });
+                }
+                this._updateReviewBar();
+                return;
+            }
+            this.reviewEl.style.display = 'none';
 
             if (activeTab === 'home') {
                 this.monacoMountEl.style.display = 'none';

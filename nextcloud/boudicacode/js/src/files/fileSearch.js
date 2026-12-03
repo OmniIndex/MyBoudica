@@ -27,6 +27,8 @@
     // shouldn't clutter search results; the file tree already exposes
     // them separately via "Restore previous version…").
     const SKIP_DIR_NAMES = new Set(['.boudica_backups']);
+    // Also left out of the file list the chat gives Boudica: generated or third-party code.
+    const LIST_SKIP_DIR_NAMES = new Set(['.boudica_backups', '.git', 'node_modules', '__pycache__', '.venv', 'venv']);
     const BINARY_EXTENSIONS = new Set([
         'png', 'jpg', 'jpeg', 'gif', 'bmp', 'ico', 'webp', 'svg',
         'zip', 'tar', 'gz', '7z', 'rar',
@@ -40,7 +42,7 @@
     }
 
     /** Recursively collects project-relative paths of every non-binary file under `dir`. */
-    async function collectFiles(davClient, dir, out) {
+    async function collectFiles(davClient, dir, out, skip = SKIP_DIR_NAMES) {
         let entries;
         try {
             entries = await davClient.list(dir);
@@ -48,10 +50,10 @@
             return; // unreadable subtree — skip it, don't fail the whole search
         }
         for (const entry of entries) {
-            if (SKIP_DIR_NAMES.has(entry.name)) continue;
+            if (skip.has(entry.name)) continue;
             const fullPath = dir ? `${dir}/${entry.name}` : entry.name;
             if (entry.isDirectory) {
-                await collectFiles(davClient, fullPath, out);
+                await collectFiles(davClient, fullPath, out, skip);
             } else if (!isLikelyBinary(entry.name)) {
                 out.push(fullPath);
             }
@@ -100,5 +102,16 @@
         return { matches, filesSearched, truncated: matches.length >= maxMatches };
     }
 
-    BoudicaCode.FileSearch = { searchProject };
+    /**
+     * Project-relative paths of the project's text files, at most `max`
+     * (the chat gives them to Boudica so it can tell which files a message
+     * is about). Hidden files (.boudica_project.json etc.) are left out.
+     */
+    async function listProjectFiles(davClient, max = 300) {
+        const paths = [];
+        await collectFiles(davClient, '', paths, LIST_SKIP_DIR_NAMES);
+        return paths.filter((p) => !p.split('/').some((part) => part.startsWith('.'))).slice(0, max);
+    }
+
+    BoudicaCode.FileSearch = { searchProject, listProjectFiles };
 })(window);

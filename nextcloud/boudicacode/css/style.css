@@ -1295,3 +1295,103 @@ html, body {
     min-height: 64px;
     resize: vertical;
 }
+
+/* ─── Review card: proposed changes, nothing saved until Apply (0.7.0) ─── */
+.bc-proposal {
+    max-width: 100%;
+    width: 100%;
+    box-sizing: border-box;
+    white-space: normal;
+    border: 1px solid var(--color-border);
+}
+.bc-proposal__title { font-weight: 600; margin-bottom: 2px; }
+.bc-proposal__instruction { color: var(--color-text-maxcontrast); font-size: 12px; margin-bottom: 6px; white-space: pre-wrap; }
+.bc-proposal__file { margin: 4px 0; border: 1px solid var(--color-border); border-radius: 6px; overflow: hidden; }
+.bc-proposal__file > summary {
+    cursor: pointer;
+    padding: 4px 8px;
+    display: flex;
+    gap: 8px;
+    justify-content: space-between;
+    background: var(--color-background-hover);
+    font-size: 12px;
+}
+.bc-proposal__path { font-family: monospace; overflow-wrap: anywhere; }
+.bc-proposal__stats { color: var(--color-text-maxcontrast); white-space: nowrap; }
+.bc-diff {
+    font-family: monospace;
+    font-size: 11.5px;
+    line-height: 1.45;
+    max-height: 360px;
+    overflow: auto;
+    background: #1e1e1e;
+    color: #d4d4d4;
+}
+.bc-diff__line { display: flex; white-space: pre-wrap; }
+.bc-diff__no { flex: 0 0 3.2em; text-align: right; padding-right: 6px; color: #858585; user-select: none; }
+.bc-diff__sign { flex: 0 0 1.2em; user-select: none; }
+.bc-diff__text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.bc-diff__line--add { background: rgba(46, 160, 67, 0.22); }
+.bc-diff__line--add .bc-diff__sign { color: #3fb950; }
+.bc-diff__line--remove { background: rgba(248, 81, 73, 0.2); }
+.bc-diff__line--remove .bc-diff__sign { color: #f85149; }
+.bc-diff__gap { color: #858585; padding-left: 4.4em; user-select: none; }
+.bc-diff__note { padding: 4px 8px; color: #b0b0b0; font-family: inherit; white-space: normal; }
+.bc-proposal__status { font-size: 12px; margin-top: 6px; color: var(--color-text-maxcontrast); }
+.bc-proposal__status--success { color: var(--color-success, #2e7d32); font-weight: 600; }
+.bc-proposal__note { font-size: 12px; margin-top: 4px; white-space: pre-wrap; }
+.bc-proposal__note--warning { color: var(--color-warning-text, #a15c00); }
+.bc-proposal__note--error { color: var(--color-error, #c62828); }
+.bc-proposal__actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.bc-proposal__actions button {
+    padding: 3px 10px;
+    font-size: 12px;
+    border: 1px solid var(--color-border);
+    border-radius: 4px;
+    background: var(--color-main-background);
+    color: var(--color-main-text);
+    cursor: pointer;
+}
+.bc-proposal__actions button.bc-proposal__apply {
+    background: var(--color-primary-element);
+    border-color: var(--color-primary-element);
+    color: var(--color-primary-element-text, #fff);
+}
+.bc-proposal__actions button:disabled { opacity: 0.5; cursor: default; }
+.bc-proposal__refine textarea { width: 100%; box-sizing: border-box; margin-top: 6px; font-size: 12px; }
+.bc-proposal--discarded, .bc-proposal--replaced { opacity: 0.7; }
+.bc-chat__instead-btn { display: inline-block; opacity: 0.85; }
+
+/* ─── Review tab in the editor: Monaco diff editor + Apply/Discard bar (0.7.3) ─── */
+.bc-review { position: absolute; inset: 0; flex-direction: column; }
+.bc-review__bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    padding: 6px 10px;
+    background: #252526;
+    color: #ccc;
+    border-bottom: 1px solid #3c3c3c;
+    font-size: 12px;
+}
+.bc-review__title { font-weight: 600; color: #fff; font-family: monospace; }
+.bc-review__hint { color: #9d9d9d; }
+.bc-review__note { flex-basis: 100%; color: #e5a50a; }
+.bc-review__actions { margin-left: auto; display: flex; gap: 6px; }
+.bc-review__actions button {
+    padding: 3px 10px;
+    font-size: 12px;
+    border: 1px solid #555;
+    border-radius: 4px;
+    background: #333;
+    color: #ddd;
+    cursor: pointer;
+}
+.bc-review__actions button.bc-review__apply {
+    background: var(--color-primary-element);
+    border-color: var(--color-primary-element);
+    color: var(--color-primary-element-text, #fff);
+}
+.bc-review__diff { flex: 1 1 auto; min-height: 0; }
+.bc-editor-tab--review .bc-editor-tab__label { font-style: italic; }

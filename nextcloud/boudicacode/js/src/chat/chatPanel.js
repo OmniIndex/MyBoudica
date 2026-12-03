@@ -17,7 +17,7 @@
     'use strict';
 
     const BoudicaCode = global.BoudicaCode || (global.BoudicaCode = {});
-    const { bus, EVENTS, AppState, BoudicaApi, PromptBuilder, ProjectScaffolder, DiffUtil, ProjectMemory, MemoryPanel, HandoffDialog } = BoudicaCode;
+    const { bus, EVENTS, AppState, BoudicaApi, PromptBuilder, ProjectScaffolder, ProjectMemory, MemoryPanel, HandoffDialog, IntentRouter, ProposalCard, FileSearch } = BoudicaCode;
 
     // How much of the session "Save for next time" gives the model: the
     // latest messages, newest kept when it has to cut.
@@ -51,12 +51,6 @@
         bash: 'src/main.sh',
         batch: 'src/main.bat',
     };
-
-    // Imperative build/creation verbs — distinguishes "create an app that
-    // does X" (wants code) from "what stack should I use for X" (wants
-    // advice), so free text with no file open doesn't default to planning
-    // chat just because there's nowhere else to route it.
-    const CREATE_INTENT_RE = /^(create|build|make|write|generate|implement|add|develop)\b/i;
 
     // Ported from parse_create_request()'s heuristic filepath matcher.
     const FILEPATH_RE = /(?:src\/|\.?\/?[\w-]+\/)*[\w-]+\.\w+/;
@@ -118,6 +112,12 @@
             // Project memory: show where this person left the project last
             // time whenever a project is opened (see _showLastTime).
             bus.on(EVENTS.PROJECT_SELECTED, () => this._showLastTime());
+
+            // The project's file list (given to intent.js) is read once and
+            // kept until files are added, removed or renamed.
+            this._fileListCache = null;
+            const dropFileList = () => { this._fileListCache = null; };
+            for (const ev of [EVENTS.PROJECT_SELECTED, EVENTS.FILE_CREATED, EVENTS.FILE_DELETED, EVENTS.FILE_RENAMED]) bus.on(ev, dropFileList);
         }
 
         _onGlobalError(event) {
@@ -156,7 +156,7 @@
                     <div class="bc-chat__log" data-role="log"></div>
                     <form class="bc-chat__form" data-role="form">
                         <textarea data-role="input" rows="4"
-                               placeholder="/new my-app cpp, /create src/util.py a csv parser, or just ask&#10;(Enter to send, Shift+Enter for a new line)"></textarea>
+                               placeholder="Ask a question, or ask for a change or a new file. You check every change before it is saved.&#10;(Enter to send, Shift+Enter for a new line)"></textarea>
                         <div class="bc-chat__form-actions">
                             <button type="button" data-role="stop" class="bc-chat__stop-btn" hidden>Stop</button>
                             <button type="submit" data-role="send">Send</button>
@@ -330,10 +330,10 @@
          *   /new <name> [stack]        scaffold a brand-new project (cpp,
          *                              python, nodejs, typescript, java,
          *                              bash, batch) and switch into it
-         *   /create <path> <descr>     ask Boudica to generate a new file
-         *                              and open it
-         *   /edit <change description> ask Boudica to rewrite the file
-         *                              currently open in the editor
+         *   /create <path> <descr>     ask Boudica to write a new file
+         *                              (shown for review, saved on Apply)
+         *   /edit <change description> ask Boudica to change the file open
+         *                              in the editor (shown for review)
          *   /restore <path> [N]        undo an AI edit — restores the Nth
          *                              most recent backup (default: 1,
          *                              the latest). See _backupFile().
@@ -384,45 +384,91 @@
         }
 
         /**
-         * Free text (no leading '/'): if a file is open in the editor,
-         * treat it as an edit request against that file (auto-applied —
-         * matches the "editing in the window -> auto-edit" requirement).
-         * Otherwise it's a planning/discussion question about the
-         * project, streamed live into the chat log.
+         * Free text (no leading '/'): intent.js decides whether it is a
+         * question (answered here, nothing written), a change to existing
+         * files, or a new file — in any language. Changes and new files come
+         * back as a review card (proposalCard.js): nothing is saved until the
+         * person presses Apply. Before 2026-12-03 any message typed with a
+         * file open rewrote that file, questions included.
          */
         async _handleFreeText(text) {
-            const currentFile = AppState.getCurrentFilePath();
-            if (currentFile) {
-                return this._runEdit(currentFile, text);
-            }
-            if (CREATE_INTENT_RE.test(text.trim())) {
-                return this._handleCreateIntent(text);
+            const projectRoot = AppState.getProjectRoot();
+            const bubble = this._appendMessage('bot', 'Reading your request…', true);
+            if (!projectRoot) {
+                const status = await this._quickStatus();
+                return this._answerQuestion(text, { stack: 'general', status, bubble });
             }
 
-            const { stack: detectedStack } = await this._detectStack(null);
-            const stack = detectedStack || 'general'; // planning chat's own fallback — no file will be written, so no need to flag a guess here
+            const openFile = AppState.getCurrentFilePath();
+            const selection = this._selectionIn(openFile);
+            const intent = await IntentRouter.classify(
+                `${this._sessionKey()}:intent`,
+                { message: text, openFile, selection, files: await this._projectFiles() },
+                this._activeController?.signal
+            );
+            if (AppState.getProjectRoot() !== projectRoot) {
+                this._setMessage(bubble, 'The project changed while I was reading your request. Send it again.', false, 'warning');
+                return;
+            }
+
+            if (intent.intent === 'change') {
+                const [isValid, error] = PromptBuilder.validateEditRequest(text);
+                if (!isValid) {
+                    this._setMessage(bubble, error, false, 'error');
+                    return;
+                }
+                const instruction = PromptBuilder.cleanClarifiedResponse(intent.instruction, text);
+                return this._proposeEdits(intent.files, text, instruction, bubble);
+            }
+            if (intent.intent === 'create') {
+                return this._handleCreate(text, intent, bubble);
+            }
+            if (intent.noFile) {
+                this._setMessage(bubble, "It sounds like you want code changed, but I couldn't tell which file. Open the file, or name it in your message, and ask again.", false, 'warning');
+                return;
+            }
+
+            const path = intent.files[0] || openFile || null;
+            const { stack: detectedStack } = await this._detectStack(path);
             const status = await this._quickStatus();
-            const bubble = this._appendMessage('bot', '…', true);
-            return this._sendPlanningChat(text, stack, status, bubble);
+            return this._answerQuestion(text, {
+                stack: detectedStack || 'general',
+                status,
+                bubble,
+                path,
+                selection: path && path === openFile ? selection : null,
+            });
         }
 
-        /** Split out of _handleFreeText so a failed request's Retry button can re-run just this call — see _setMessageWithRetry. */
-        async _sendPlanningChat(text, stack, status, bubble) {
-            const prompt = PromptBuilder.buildPlanningPrompt(stack, status, text);
+        /**
+         * Answers in the chat; writes nothing. Given the file the question is
+         * about and the selected lines. With a file open, the answer offers
+         * "Change <file> instead" in case the question was really a request.
+         */
+        async _answerQuestion(text, { stack, status, bubble, path = null, selection = null }) {
+            const content = path ? await this._currentContent(path) : null;
+            const prompt = PromptBuilder.buildQuestionPrompt(stack, status, text, {
+                path: content !== null ? path : undefined,
+                content: content !== null ? content : undefined,
+                selection: selection || undefined,
+            });
+            this._setMessage(bubble, '…', true);
             try {
                 const reply = await BoudicaApi.send(this._sessionKey(), prompt, {
-                    temperature: 0.7,
+                    temperature: 0.5,
                     maxTokens: 2048,
-                    project: await this._projectContext([], text),
+                    project: await this._projectContext(path ? [path] : [], text),
                     onToken: (partial) => this._setMessage(bubble, partial, true), // still pulsing — more tokens may still arrive
                     signal: this._activeController?.signal,
                 });
                 this._setMessage(bubble, reply || '(no response)', false);
                 bus.emit(EVENTS.CHAT_MESSAGE_RECEIVED, { reply });
+                const openFile = AppState.getCurrentFilePath();
+                if (openFile && AppState.getProjectRoot()) this._offerChangeInstead(bubble, openFile, text);
             } catch (err) {
                 const { text: msg, tone } = this._describeError(err, "Couldn't reach Boudica");
                 if (tone === 'error') {
-                    this._setMessageWithRetry(bubble, msg, tone, () => this._runWithLifecycle(() => this._sendPlanningChat(text, stack, status, bubble)));
+                    this._setMessageWithRetry(bubble, msg, tone, () => this._runWithLifecycle(() => this._answerQuestion(text, { stack, status, bubble, path, selection })));
                 } else {
                     this._setMessage(bubble, msg, false, tone);
                 }
@@ -432,33 +478,41 @@
             }
         }
 
+        /** A small button under an answer: the same words as a change to `file`, shown for review like any other. */
+        _offerChangeInstead(bubble, file, text) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'bc-chat__retry-btn bc-chat__instead-btn';
+            button.textContent = `Change ${basename(file)} instead`;
+            button.title = `Treat your message as a request to change ${file} (you see the change before anything is saved)`;
+            button.addEventListener('click', () => {
+                if (this._activeController) return;
+                button.remove();
+                const [isValid, error] = PromptBuilder.validateEditRequest(text);
+                if (!isValid) {
+                    this._appendMessage('bot', error, false, 'error');
+                    return;
+                }
+                const next = this._appendMessage('bot', '', true);
+                this._runWithLifecycle(() => this._proposeEdits([file], text, text, next))
+                    .catch((err) => this._setMessage(next, err.message, false, 'error'));
+            });
+            bubble.appendChild(button);
+        }
+
         /**
-         * Free text that reads as "create/build me X" with no file open:
-         * routes to an actual code-generation flow (same one /create
-         * uses) instead of the planning-chat prompt, which was asking
-         * Boudica for advice about the request rather than writing it.
-         * If the message names a path explicitly, that's the target;
-         * otherwise it's the stack's default entry file (see
-         * DEFAULT_ENTRY_FILE) — and if THAT already exists (a freshly
-         * scaffolded stub, typically), this becomes an edit that fills
-         * it in rather than a blocked "already exists" create.
+         * A new file or program. The path is the one intent.js found (or one
+         * written in the message), else the stack's default entry file
+         * (DEFAULT_ENTRY_FILE); when that already exists (a scaffolded stub,
+         * typically) the request becomes a change that fills it in.
          */
-        async _handleCreateIntent(text) {
-            if (!this._requireProject()) return;
-
-            // Immediate feedback before any network round trips (stack
-            // detection, existence check) — those alone can take a
-            // second or two, and with nothing shown yet it's easy to
-            // think the message didn't register at all.
-            const bubble = this._appendMessage('bot', 'On it — figuring out what to build…', true);
-
-            const explicitPath = extractFilePath(text);
+        async _handleCreate(text, intent, bubble) {
+            const explicitPath = intent.files[0] || extractFilePath(text);
             const stack = await this._resolveStack(explicitPath);
             const path = explicitPath || DEFAULT_ENTRY_FILE[stack] || 'main.txt';
-            const description = explicitPath ? text.replace(explicitPath, '').trim() || text : text;
-
+            const description = PromptBuilder.cleanClarifiedResponse(intent.instruction, text);
             if (await this._existsInCurrentProject(path)) {
-                return this._runEdit(path, description, stack, bubble);
+                return this._proposeEdits([path], text, description, bubble);
             }
             return this._routeCreate(path, description, stack, bubble);
         }
@@ -531,12 +585,9 @@
         }
 
         /**
-         * Shared by /create and _handleCreateIntent — assumes `path`
-         * doesn't already exist. `knownStack` skips the redundant
-         * .boudica_project.json lookup when the caller's already done it.
-         * `bubble`, if given, is an existing chat message to update in
-         * place rather than appending a new one (see _handleCreateIntent's
-         * immediate "On it…" acknowledgment).
+         * Shared by /create and free text — assumes `path` doesn't already
+         * exist. Writes nothing: the new file comes back as a review card.
+         * `bubble`, if given, is the chat message to replace.
          */
         async _createNewFile(path, description, knownStack, bubble) {
             const stack = knownStack || (await this._resolveStack(path));
@@ -556,16 +607,14 @@
                     this._setMessage(bubble, 'Boudica returned an empty response — try rephrasing the description.', false, 'error');
                     return;
                 }
-                await this._ensureRemoteDir(this.davClient, dirname(path));
-                await this.davClient.writeFile(path, ensureTrailingNewline(code));
-
-                this._setMessage(bubble, `Created ${path}.`, false, 'success');
-                bus.emit(EVENTS.CHAT_COMMAND_EXECUTED, { command: 'create', result: { path } });
-                bus.emit(EVENTS.FILE_OPEN_REQUESTED, { path });
+                this._showProposal(bubble, {
+                    title: `New file ${path}`,
+                    instruction: description,
+                    files: [{ path, before: null, after: ensureTrailingNewline(code) }],
+                });
             } catch (err) {
-                const { text: msg, tone } = this._describeError(err, `Couldn't create ${path}`);
+                const { text: msg, tone } = this._describeError(err, `Couldn't write ${path}`);
                 if (tone === 'error') {
-                    // Retry with the already-resolved `stack`, not the original (possibly undefined) knownStack — avoids re-resolving it on every retry.
                     this._setMessageWithRetry(bubble, msg, tone, () => this._runWithLifecycle(() => this._createNewFile(path, description, stack, bubble)));
                     return;
                 }
@@ -574,90 +623,56 @@
         }
 
         /**
-         * Multi-file creation for C++'s header/implementation split — the
-         * one case explicitly asked for: generate the header (interface)
-         * first, then generate the .cpp implementation using that header
-         * as context, so it actually implements what was declared rather
-         * than the two files disagreeing on signatures. Ported in spirit
-         * from the Python CLI's two-step flow (header first, then feed it
-         * back in for the implementation).
-         *
-         * Scoped to C++ only for now — the pattern doesn't obviously
-         * generalize to the other stacks Boudica Code scaffolds (Python/
-         * JS/TS/Java don't split declaration from implementation the same
-         * way), so this isn't a generic "multi-file" system, just this
-         * one concrete, explicitly-requested case.
+         * C++'s header/implementation pair: the header (interface) first,
+         * then the .cpp written against it, so the two agree on signatures.
+         * Both come back together in one review card. When the header
+         * already exists it is left alone and only the .cpp is written.
          */
         async _createCppPair(cppPath, description, bubble) {
             const headerPath = cppPath.replace(/\.(cpp|cc|cxx)$/i, '.h');
-
-            if (headerPath === cppPath) {
-                // Path didn't actually end in a recognized C++ impl extension
-                // (shouldn't happen given the caller's check, but fail safe
-                // into single-file creation rather than silently no-op).
+            if (headerPath === cppPath || (await this._existsInCurrentProject(headerPath))) {
                 return this._createNewFile(cppPath, description, 'cpp', bubble);
             }
-            if (await this._existsInCurrentProject(headerPath)) {
-                // Don't clobber an existing header the person may have
-                // hand-written or already generated — fall back to a plain
-                // single-file create for the .cpp alone.
-                return this._createNewFile(cppPath, description, 'cpp', bubble);
-            }
-
             const headerFilename = basename(headerPath);
 
             bubble = bubble || this._appendMessage('bot', '', true);
             this._setMessage(bubble, `Designing the header ${headerPath}…`, true);
             try {
+                const project = await this._projectContext([headerPath, cppPath], description);
                 const headerRaw = await BoudicaApi.send(
                     this._sessionKey(),
                     PromptBuilder.buildHeaderPrompt('cpp', description, headerFilename),
-                    { temperature: 0.5, maxTokens: 2048, signal: this._activeController?.signal,
-                      project: await this._projectContext([headerPath, cppPath], description) }
+                    { temperature: 0.5, maxTokens: 2048, signal: this._activeController?.signal, project }
                 );
                 const headerCode = PromptBuilder.cleanCodeResponse(headerRaw);
                 if (!headerCode.trim()) {
                     this._setMessage(bubble, 'Boudica returned an empty header — try rephrasing the description.', false, 'error');
                     return;
                 }
-                await this._ensureRemoteDir(this.davClient, dirname(headerPath));
-                await this.davClient.writeFile(headerPath, ensureTrailingNewline(headerCode));
 
-                this._setMessage(bubble, `Wrote ${headerPath} — now implementing ${cppPath}…`, true);
+                this._setMessage(bubble, `Header ready — now writing ${cppPath} against it…`, true);
                 const cppRaw = await BoudicaApi.send(
                     this._sessionKey(),
                     PromptBuilder.buildCreatePrompt('cpp', description, headerCode, headerFilename),
-                    { temperature: 0.5, maxTokens: 8192, signal: this._activeController?.signal,
-                      project: await this._projectContext([headerPath, cppPath], description) }
+                    { temperature: 0.5, maxTokens: 8192, signal: this._activeController?.signal, project }
                 );
                 let cppCode = PromptBuilder.cleanCodeResponse(cppRaw);
-                if (!cppCode.trim()) {
-                    this._setMessage(bubble, `Wrote ${headerPath}, but Boudica returned an empty implementation for ${cppPath}.`, false, 'warning');
-                    bus.emit(EVENTS.FILE_OPEN_REQUESTED, { path: headerPath });
-                    return;
+                const files = [{ path: headerPath, before: null, after: ensureTrailingNewline(headerCode) }];
+                if (cppCode.trim()) {
+                    // The prompt names the real header file, but models still
+                    // sometimes invent one from the class name; force it.
+                    cppCode = PromptBuilder.normalizeLocalHeaderInclude(cppCode, headerFilename);
+                    files.push({ path: cppPath, before: null, after: ensureTrailingNewline(cppCode) });
                 }
-                // Belt-and-suspenders: the prompt above tells the model the
-                // real header filename, but models still occasionally invent
-                // one based on the class name instead (e.g. "CliCalculator.h"
-                // for a header actually saved as "main.h") — reported live,
-                // causes a "No such file or directory" from the compile
-                // check. Force the include to the real filename rather than
-                // trusting compliance alone.
-                cppCode = PromptBuilder.normalizeLocalHeaderInclude(cppCode, headerFilename);
-                await this.davClient.writeFile(cppPath, ensureTrailingNewline(cppCode));
-
-                this._setMessage(bubble, `Created ${headerPath} and ${cppPath}.`, false, 'success');
-                bus.emit(EVENTS.CHAT_COMMAND_EXECUTED, { command: 'create', result: { path: headerPath } });
-                bus.emit(EVENTS.CHAT_COMMAND_EXECUTED, { command: 'create', result: { path: cppPath } });
-                bus.emit(EVENTS.FILE_OPEN_REQUESTED, { path: cppPath });
+                this._showProposal(bubble, {
+                    title: files.length === 2 ? `New files ${headerPath} and ${cppPath}` : `New file ${headerPath}`,
+                    instruction: description,
+                    files,
+                    note: files.length === 2 ? '' : `Boudica returned an empty implementation for ${cppPath}; only the header is here.`,
+                });
             } catch (err) {
-                const { text: msg, tone } = this._describeError(err, `Couldn't create ${headerPath}/${cppPath}`);
+                const { text: msg, tone } = this._describeError(err, `Couldn't write ${headerPath}/${cppPath}`);
                 if (tone === 'error') {
-                    // Safe to retry the whole call as-is even if the header
-                    // already got written before the .cpp call failed — the
-                    // existence check near the top of this function falls
-                    // back to a single-file create for just the .cpp then,
-                    // rather than re-asking for (and re-writing) the header.
                     this._setMessageWithRetry(bubble, msg, tone, () => this._runWithLifecycle(() => this._createCppPair(cppPath, description, bubble)));
                     return;
                 }
@@ -776,104 +791,256 @@
         }
 
         /**
-         * Shared by /edit, free-text-with-a-file-open, and
-         * _handleCreateIntent's "fill in the existing stub" case — so
-         * `targetFile` isn't necessarily open in the editor yet.
-         * `knownStack` skips the redundant .boudica_project.json lookup
-         * when the caller's already done it. `bubble`, if given, is an
-         * existing chat message to update in place rather than appending
-         * a new one (see _handleCreateIntent's immediate "On it…"
-         * acknowledgment).
+         * /edit and the C++/stub paths: the request is first restated by a
+         * short "clarify" call (free text gets its restatement from
+         * intent.js instead), then proposed like any other change.
          */
         async _runEdit(targetFile, changeDescription, knownStack, bubble) {
             changeDescription = changeDescription.trim();
+            bubble = bubble || this._appendMessage('bot', '', true);
 
             const [isValid, error] = PromptBuilder.validateEditRequest(changeDescription);
             if (!isValid) {
-                this._setMessage(bubble || this._appendMessage('bot', '', true), error, false, 'error');
+                this._setMessage(bubble, error, false, 'error');
                 return;
             }
-
-            const alreadyOpen = AppState.getOpenFilePaths().includes(targetFile);
-            let currentContent;
-            if (alreadyOpen) {
-                currentContent = AppState.getOpenFileContent(targetFile); // live editor buffer, may be unsaved
-            } else {
-                try {
-                    currentContent = (await this.davClient.readFile(targetFile)) ?? '';
-                } catch (err) {
-                    this._setMessage(bubble || this._appendMessage('bot', '', true), `Couldn't read ${targetFile}: ${err.message}`, false, 'error');
-                    return;
-                }
-            }
-
-            const lineCount = currentContent.split('\n').length;
-            if (lineCount > MAX_EDIT_LINES || currentContent.length > MAX_EDIT_CHARS) {
-                this._setMessage(
-                    bubble || this._appendMessage('bot', '', true),
-                    `${targetFile} is ${lineCount.toLocaleString()} lines / ${currentContent.length.toLocaleString()} characters — too large to safely inline into a full-file edit prompt (this app targets small scripts, not big files). Try editing a smaller section directly in Monaco, or splitting this file up.`,
-                    false,
-                    'warning'
-                );
-                return;
-            }
-
             const stack = knownStack || (await this._resolveStack(targetFile));
-
-            bubble = bubble || this._appendMessage('bot', '', true);
             this._setMessage(bubble, `Working out exactly what to change in ${targetFile}…`, true);
+            let clarified = changeDescription;
             try {
                 const clarifiedRaw = await BoudicaApi.send(
                     this._sessionKey(),
                     PromptBuilder.buildClarifyPrompt(changeDescription, stack),
                     { temperature: 0.3, maxTokens: 256, signal: this._activeController?.signal }
                 );
-                const clarified = PromptBuilder.cleanClarifiedResponse(clarifiedRaw, changeDescription);
+                clarified = PromptBuilder.cleanClarifiedResponse(clarifiedRaw, changeDescription);
+            } catch (err) {
+                if (err && err.name === 'AbortError') throw err;
+                // Restating is only a help: carry on with the person's own words.
+            }
+            return this._proposeEdits([targetFile], changeDescription, clarified, bubble);
+        }
 
-                this._setMessage(bubble, `Asking Boudica to update ${targetFile}…`, true);
-                const editedRaw = await BoudicaApi.send(
-                    this._sessionKey(),
-                    PromptBuilder.buildEditPrompt(targetFile, currentContent, clarified, stack),
-                    { temperature: 0.2, maxTokens: 8192, signal: this._activeController?.signal,
-                      project: await this._projectContext([targetFile], changeDescription) }
-                );
-                const updatedCode = PromptBuilder.cleanCodeResponse(editedRaw);
-                if (!updatedCode.trim()) {
-                    this._setMessage(bubble, 'Boudica returned an empty edit — nothing was changed.', false, 'error');
-                    return;
-                }
-
-                const finalCode = ensureTrailingNewline(updatedCode);
-                // Previously the only way to see what an edit actually did
-                // was to pull up the .boudica_backups/ copy _backupFile()
-                // writes below and diff it by hand after the fact. Compute
-                // it up front instead so it can go straight in the success
-                // message — visible immediately, not just recoverable.
-                const diffSummary = DiffUtil.summarize(currentContent, finalCode);
-                await this._backupFile(targetFile); // safety net before the overwrite below — see _backupFile's docblock
-                await this.davClient.writeFile(targetFile, finalCode);
-
-                this._setMessage(bubble, `Updated ${targetFile}.\n\n${diffSummary}`, false, 'success');
-                bus.emit(EVENTS.CHAT_COMMAND_EXECUTED, { command: 'edit', result: { path: targetFile } });
-                if (alreadyOpen) {
-                    // Push the new content straight into the live Monaco model.
-                    bus.emit(EVENTS.FILE_EXTERNALLY_UPDATED, { path: targetFile, content: finalCode });
-                } else {
-                    // Wasn't open — open it now so the result is actually visible.
-                    bus.emit(EVENTS.FILE_OPEN_REQUESTED, { path: targetFile });
+        /**
+         * Asks Boudica for the changed version of each file (at most
+         * IntentRouter.MAX_CHANGE_FILES, one call each) and shows them in one
+         * review card. Writes nothing. The open file's text is the live
+         * editor buffer, unsaved changes included; its selected lines are
+         * named in the prompt.
+         */
+        async _proposeEdits(paths, originalText, instruction, bubble) {
+            bubble = bubble || this._appendMessage('bot', '', true);
+            const openFile = AppState.getCurrentFilePath();
+            const files = [];
+            const skipped = [];
+            try {
+                for (let i = 0; i < paths.length; i++) {
+                    const path = paths[i];
+                    this._setMessage(bubble, `Asking Boudica to change ${path}…${paths.length > 1 ? ` (${i + 1} of ${paths.length})` : ''}`, true);
+                    const before = await this._currentContent(path);
+                    if (before === null) {
+                        skipped.push(`${path} (couldn't read it)`);
+                        continue;
+                    }
+                    const lineCount = before.split('\n').length;
+                    if (lineCount > MAX_EDIT_LINES || before.length > MAX_EDIT_CHARS) {
+                        skipped.push(`${path} is ${lineCount.toLocaleString()} lines, too large for a whole-file edit — change a smaller part directly, or split the file`);
+                        continue;
+                    }
+                    const stack = await this._resolveStack(path);
+                    const raw = await BoudicaApi.send(
+                        this._sessionKey(),
+                        PromptBuilder.buildEditPrompt(path, before, instruction, stack, {
+                            selection: path === openFile ? this._selectionIn(path) : null,
+                            otherFiles: paths.filter((p) => p !== path),
+                        }),
+                        { temperature: 0.2, maxTokens: 8192, signal: this._activeController?.signal,
+                          project: await this._projectContext(paths, originalText) }
+                    );
+                    const code = PromptBuilder.cleanCodeResponse(raw);
+                    if (!code.trim()) {
+                        skipped.push(`${path} (Boudica returned nothing)`);
+                        continue;
+                    }
+                    const after = ensureTrailingNewline(code);
+                    if (after === ensureTrailingNewline(before)) {
+                        skipped.push(`${path} (no changes)`);
+                        continue;
+                    }
+                    files.push({ path, before, after });
                 }
             } catch (err) {
-                const { text: msg, tone } = this._describeError(err, `Couldn't edit ${targetFile}`);
+                const { text: msg, tone } = this._describeError(err, `Couldn't change ${paths.join(', ')}`);
                 if (tone === 'error') {
-                    // Retry with the already-resolved `stack` and the
-                    // original (not clarified) changeDescription — the
-                    // clarify step re-runs fresh on retry too, which is
-                    // correct since it's cheap and non-destructive.
-                    this._setMessageWithRetry(bubble, msg, tone, () => this._runWithLifecycle(() => this._runEdit(targetFile, changeDescription, stack, bubble)));
+                    this._setMessageWithRetry(bubble, msg, tone, () => this._runWithLifecycle(() => this._proposeEdits(paths, originalText, instruction, bubble)));
                     return;
                 }
                 this._setMessage(bubble, msg, false, tone);
+                return;
             }
+            if (!files.length) {
+                this._setMessage(bubble, `Nothing to change: ${skipped.join('; ')}.`, false, 'warning');
+                return;
+            }
+            this._showProposal(bubble, {
+                title: files.length === 1 ? `Proposed change to ${files[0].path}` : `Proposed changes to ${files.length} files`,
+                instruction,
+                files,
+                note: skipped.length ? `Not changed: ${skipped.join('; ')}.` : '',
+            });
+        }
+
+        /**
+         * Replaces `bubble` with a review card for `files` (see
+         * proposalCard.js). A single-file proposal also opens as a diff tab
+         * in the editor (editorPanel.js openReview); several files open
+         * there from the card's "Review in editor".
+         */
+        _showProposal(bubble, { title, instruction, files, note = '' }) {
+            const root = AppState.getProjectRoot();
+            const card = new ProposalCard({
+                title,
+                instruction,
+                files,
+                onReview: (c) => this._reviewInEditor(c, root, true),
+                onFinish: (c) => BoudicaCode.editorPanel && BoudicaCode.editorPanel.closeReviews(c.id),
+                onApply: (c) => this._applyProposal(c, root, false),
+                onDiscard: (c) => c.finish('discarded', 'Discarded. Nothing was saved.'),
+                onRefine: (c, request) => {
+                    if (this._activeController) {
+                        c.showNote('Boudica is busy with another request. Wait for it (or press Stop), then ask again.', 'warning');
+                        return;
+                    }
+                    this._runWithLifecycle(() => this._refineProposal(c, root, request))
+                        .catch((err) => this._appendMessage('bot', err.message, false, 'error'));
+                },
+            });
+            bubble.replaceWith(card.el);
+            if (note) card.showNote(note, 'neutral');
+            this.logEl.scrollTop = this.logEl.scrollHeight;
+            if (files.length === 1) this._reviewInEditor(card, root, false);
+            return card;
+        }
+
+        /** Opens each file of the card as a review tab in the editor; `all` = every file, else just the first. */
+        _reviewInEditor(card, root, all) {
+            const editor = BoudicaCode.editorPanel;
+            if (!editor || card.state !== 'pending' || AppState.getProjectRoot() !== root) return;
+            const files = all ? card.files : card.files.slice(0, 1);
+            files.forEach((file, i) => {
+                editor.openReview({
+                    cardId: card.id,
+                    file,
+                    title: card.opts.title,
+                    onApply: (force) => this._applyProposal(card, root, force),
+                    onDiscard: () => card.finish('discarded', 'Discarded. Nothing was saved.'),
+                    onEdit: () => card.refreshFile(file),
+                    activate: i === 0,
+                });
+            });
+        }
+
+        /**
+         * Saves every file in the card. Checks first that nothing changed
+         * since the proposal (the editor buffer, or the file on disk, or a
+         * new file that now exists): if it did, the person chooses. Existing
+         * files are backed up first (/restore undoes it).
+         */
+        async _applyProposal(card, root, force) {
+            if (AppState.getProjectRoot() !== root) {
+                card.showNote(`This was proposed in another project (${root || 'home'}). Open that project to apply it.`, 'warning');
+                return;
+            }
+            card.setBusy(true, 'Saving…');
+            try {
+                if (!force) {
+                    const changed = [];
+                    for (const f of card.files) {
+                        const now = await this._currentContent(f.path);
+                        if (f.before === null ? now !== null : now !== f.before) changed.push(f.path);
+                    }
+                    if (changed.length) {
+                        const el = BoudicaCode.memoryEl;
+                        card.el.scrollIntoView({ block: 'nearest' });
+                        card.setBusy(false, 'Not saved yet.');
+                        const why = `${changed.join(', ')} changed since this was proposed. Apply anyway replaces ${changed.length === 1 ? 'it' : 'them'} with the proposed version.`;
+                        if (BoudicaCode.editorPanel) BoudicaCode.editorPanel.setReviewNote(card.id, why, true);
+                        card.showNote(
+                            why,
+                            'warning',
+                            [
+                                el('button', { type: 'button', class: 'bc-proposal__apply', onclick: () => this._applyProposal(card, root, true) }, 'Apply anyway'),
+                                el('button', { type: 'button', onclick: () => card.finish('discarded', 'Discarded. Nothing was saved.') }, 'Discard'),
+                                el('button', { type: 'button', onclick: () => this._reviewInEditor(card, root, true) }, 'Review in editor'),
+                            ]
+                        );
+                        return;
+                    }
+                }
+                const restorable = [];
+                for (const f of card.files) {
+                    const existed = await this._existsInCurrentProject(f.path);
+                    if (existed) {
+                        await this._backupFile(f.path);
+                        restorable.push(f.path);
+                    } else {
+                        await this._ensureRemoteDir(this.davClient, dirname(f.path));
+                    }
+                    await this.davClient.writeFile(f.path, f.after);
+                    bus.emit(EVENTS.CHAT_COMMAND_EXECUTED, { command: existed ? 'edit' : 'create', result: { path: f.path } });
+                    if (AppState.getOpenFilePaths().includes(f.path)) {
+                        bus.emit(EVENTS.FILE_EXTERNALLY_UPDATED, { path: f.path, content: f.after });
+                    }
+                }
+                this._fileListCache = null;
+                // The review tabs close (finish -> onFinish); show the saved result in its normal tab.
+                const first = card.files[0].path;
+                const n = card.files.length;
+                card.finish('applied',
+                    `Saved ${n === 1 ? card.files[0].path : `${n} files`}.` +
+                    (restorable.length ? ` To undo: /restore ${restorable[0]}${restorable.length > 1 ? ' (and the same for the others)' : ''}.` : ''),
+                    'success');
+                bus.emit(EVENTS.FILE_OPEN_REQUESTED, { path: first });
+            } catch (err) {
+                card.setBusy(false, 'Not saved yet.');
+                card.showNote(`Couldn't save: ${err.message}. Apply tries every file again.`, 'error');
+                if (BoudicaCode.editorPanel) BoudicaCode.editorPanel.setReviewNote(card.id, `Couldn't save: ${err.message}. Apply tries again.`, false);
+            }
+        }
+
+        /** "Ask for changes": each file revised from its proposed version; a new card replaces the old one. */
+        async _refineProposal(card, root, request) {
+            if (AppState.getProjectRoot() !== root) {
+                card.showNote(`This was proposed in another project (${root || 'home'}). Open that project to change it.`, 'warning');
+                return;
+            }
+            this._appendMessage('user', request);
+            const bubble = this._appendMessage('bot', 'Revising the proposal…', true);
+            const paths = card.files.map((f) => f.path);
+            const files = [];
+            try {
+                for (const f of card.files) {
+                    const stack = await this._resolveStack(f.path);
+                    const raw = await BoudicaApi.send(
+                        this._sessionKey(),
+                        PromptBuilder.buildEditPrompt(f.path, f.after, request, stack, { otherFiles: paths.filter((p) => p !== f.path) }),
+                        { temperature: 0.2, maxTokens: 8192, signal: this._activeController?.signal,
+                          project: await this._projectContext(paths, request) }
+                    );
+                    const code = PromptBuilder.cleanCodeResponse(raw);
+                    files.push({ path: f.path, before: f.before, after: code.trim() ? ensureTrailingNewline(code) : f.after });
+                }
+            } catch (err) {
+                const { text: msg, tone } = this._describeError(err, "Couldn't revise it");
+                this._setMessage(bubble, `${msg}. The proposal above is unchanged.`, false, tone);
+                return;
+            }
+            card.finish('replaced', 'Replaced by the revised version below.');
+            this._showProposal(bubble, {
+                title: card.opts.title,
+                instruction: card.opts.instruction ? `${card.opts.instruction} Then: ${request}` : request,
+                files,
+            });
         }
 
         /** Refuses to run project/file commands against the raw home directory — see the setProjectRoot persistence note in state.js. */
@@ -911,7 +1078,8 @@
                 `/restore <path> [N] (undo an AI edit), /status, ` +
                 `/memory (your rules and outstanding items for this project), /save (save where you got to for next time), ` +
                 `/remember <rule>, /fact <fact>, ` +
-                `/boudica-key <key>. Or just type normally to ask a question or, with a file open, request an edit.`
+                `/boudica-key <key>. Or just type: questions are answered in the chat, and changes or new files ` +
+                `are shown for you to check and Apply before anything is saved.`
             );
         }
 
@@ -958,7 +1126,8 @@
         _transcript() {
             const lines = Array.from(this.logEl.querySelectorAll('.bc-chat__message'))
                 .filter((m) => !m.classList.contains('bc-chat__message--pending') && !m.dataset.noTranscript)
-                .map((m) => `${m.classList.contains('bc-chat__message--user') ? 'Person' : 'Boudica'}: ${m.textContent.trim()}`)
+                // A review card's line says what was proposed and whether it was applied (not the whole diff).
+                .map((m) => `${m.classList.contains('bc-chat__message--user') ? 'Person' : 'Boudica'}: ${(m.dataset.transcript || m.textContent).trim()}`)
                 .filter((line) => line.length > 9)
                 .slice(-HANDOFF_MAX_MESSAGES);
             let text = lines.join('\n\n');
@@ -1067,6 +1236,38 @@
         /** Stable per-project session id; boudicaApi.js layers "No Memory" isolation on top per-call. */
         _sessionKey() {
             return `boudicacode:${AppState.getProjectRoot() || 'home'}`;
+        }
+
+        /** The project's files for intent.js (cached; see the constructor). */
+        async _projectFiles() {
+            const root = AppState.getProjectRoot();
+            if (this._fileListCache && this._fileListCache.root === root && Date.now() - this._fileListCache.at < 120000) {
+                return this._fileListCache.files;
+            }
+            let files = [];
+            try {
+                files = await FileSearch.listProjectFiles(this.davClient, 300);
+            } catch (err) {
+                // no list: intent.js still works from the open file and the message
+            }
+            this._fileListCache = { root, files, at: Date.now() };
+            return files;
+        }
+
+        /** Lines selected in `path` in the editor, or null. */
+        _selectionIn(path) {
+            const editor = BoudicaCode.editorPanel;
+            return path && editor && typeof editor.getSelection === 'function' ? editor.getSelection(path) : null;
+        }
+
+        /** What `path` holds now: the editor buffer when it is open (unsaved changes included), else the file; null when it can't be read or doesn't exist. */
+        async _currentContent(path) {
+            if (AppState.getOpenFilePaths().includes(path)) return AppState.getOpenFileContent(path) ?? '';
+            try {
+                return (await this.davClient.readFile(path)) ?? '';
+            } catch (err) {
+                return null;
+            }
         }
 
         async _existsInCurrentProject(path) {
