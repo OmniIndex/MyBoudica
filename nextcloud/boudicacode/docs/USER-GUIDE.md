@@ -7,6 +7,22 @@ working directly on your Nextcloud files.
 
 ---
 
+## What's New (0.6.0)
+
+- **Project memory.** Boudica now remembers things for each project, in
+  its own database rather than in files. See *Project memory* below.
+  - **Rules**: how you want things done in this project ("Use pytest for
+    tests"). A rule can be limited to some files ("src/api/**"). Boudica
+    follows your rules whenever it writes or changes code in the project.
+  - **Facts**: things that are true about the project ("The database is
+    Postgres 16"). Boudica uses a fact when your request needs it.
+  - **Save for next time**: Boudica drafts where you got to and what is
+    still outstanding. You check and edit it, then save. Next time you
+    open the project, the chat starts with *Last time*, and each item
+    has a **Start on this** button.
+- Project memory is **yours alone**. On a shared project, everyone has
+  their own rules and their own outstanding list.
+
 ## What's New (0.5.0)
 
 - **Real builds, not just syntax checks.** The `▶ Check` button now
@@ -153,6 +169,40 @@ one request. This is specific to C++ for now; other stacks generate a
 single file per request.
 
 ---
+
+## Project memory
+
+Open it with the **Project memory** button above the chat (or `/memory`).
+It lists:
+
+- **Outstanding**: what is still to do, from your saved sessions or added
+  by hand. Tick an item when it is done (it moves to *Done recently*,
+  where you can reopen it). **Start on this** puts the item in the
+  message box for you to send or adjust; nothing runs by itself. An item
+  is marked *may be out of date* when a file it is about has changed or
+  gone since you saved it, or when it is over 30 days old.
+- **Rules for this project**: added here or with `/remember <rule>`. Fill
+  in *Only for files* to limit a rule to some files, e.g. `src/api/**`,
+  `*.py` or `tests/`. Each rule shows when it was last used; one that
+  has not been used for 60 days is flagged so you can decide whether to
+  keep it. If you add a rule that says nearly the same as an older one,
+  the new one replaces the old one.
+- **Facts about this project**: added here or with `/fact <fact>`.
+
+Rules and facts are checked by Boudica's safety rules before they are
+used. One that fails says so in the list; edit or remove it.
+
+**Save for next time** (button above the chat, or `/save`): Boudica reads
+this session and drafts *where things stand* plus any new items still to
+do. It only suggests an item it can point to in the session. You can
+edit the summary, change, remove or add items, then **Save**. Saving
+replaces your previous *Last time* summary; items you remove from the
+list are treated as done.
+
+Where it is kept: in Boudica's database, under the project's id. The id
+is a random number stored in the project's `.boudica_project.json`
+(added the first time you use project memory), so memory follows the
+project if you rename or move its folder.
 
 ## Project management
 

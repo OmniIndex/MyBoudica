@@ -1040,3 +1040,258 @@ html, body {
     opacity: 0.6;
     cursor: not-allowed;
 }
+
+/* --- Project memory (0.6.0, js/src/memory/) --- */
+
+.bc-chat__tools {
+    display: flex;
+    gap: 6px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--color-border, #444);
+}
+
+.bc-chat__tools button {
+    font-size: 12px;
+    padding: 3px 10px;
+    border-radius: 4px;
+    border: 1px solid var(--color-border, #444);
+    background: transparent;
+    color: var(--color-main-text, #222);
+    cursor: pointer;
+}
+
+.bc-chat__tools button:hover {
+    background: var(--color-background-hover, rgba(127, 127, 127, 0.12));
+}
+
+/* "Last time" card at the top of a project's chat */
+.bc-lasttime {
+    align-self: stretch;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--color-primary-element, #0082c9);
+    background: var(--color-primary-element-light, rgba(0, 130, 201, 0.08));
+    color: var(--color-main-text, #222);
+    font-size: 13px;
+}
+
+.bc-lasttime__title {
+    font-weight: bold;
+    margin-bottom: 4px;
+}
+
+.bc-lasttime__summary {
+    margin: 0 0 6px;
+    white-space: pre-wrap;
+}
+
+.bc-lasttime__list {
+    margin: 0 0 6px;
+    padding-left: 20px;
+}
+
+.bc-lasttime__list li {
+    margin-bottom: 4px;
+}
+
+.bc-lasttime__list li > * + * {
+    margin-left: 6px;
+}
+
+.bc-lasttime button {
+    font-size: 11px;
+    padding: 1px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--color-border, #444);
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.bc-lasttime__start {
+    border-color: var(--color-primary-element, #0082c9) !important;
+}
+
+/* Memory dialogs */
+.bc-modal--wide {
+    width: 640px;
+    max-height: calc(100vh - 64px);
+    display: flex;
+    flex-direction: column;
+}
+
+.bc-memory__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.bc-memory__head h2 {
+    margin: 0;
+}
+
+.bc-memory__close {
+    font-size: 20px;
+    line-height: 1;
+    padding: 2px 8px;
+    border: none;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.bc-memory__hint,
+.bc-memory__note {
+    font-size: 12px;
+    color: var(--color-text-maxcontrast, #767676);
+    margin: 6px 0 10px;
+}
+
+.bc-memory__note {
+    color: var(--color-warning-text, #a06b00);
+}
+
+.bc-memory__body {
+    overflow-y: auto;
+    min-height: 0;
+}
+
+.bc-memory__body h3 {
+    font-size: 14px;
+    margin: 14px 0 6px;
+}
+
+.bc-memory__handoff {
+    font-size: 13px;
+    margin: 0 0 6px;
+    white-space: pre-wrap;
+}
+
+.bc-memory__list {
+    list-style: none;
+    margin: 0 0 6px;
+    padding: 0;
+    overflow-y: auto;
+}
+
+.bc-memory__row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--color-border, #ddd);
+    font-size: 13px;
+}
+
+.bc-memory__row.is-done .bc-memory__text {
+    text-decoration: line-through;
+    opacity: 0.7;
+}
+
+.bc-memory__text {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    word-break: break-word;
+}
+
+.bc-memory__meta {
+    font-size: 11px;
+    color: var(--color-text-maxcontrast, #767676);
+}
+
+.bc-memory__stale {
+    font-size: 11px;
+    color: var(--color-warning-text, #a06b00);
+}
+
+.bc-memory__stale:empty {
+    display: none;
+}
+
+.bc-memory__empty {
+    font-size: 12px;
+    font-style: italic;
+    color: var(--color-text-maxcontrast, #767676);
+    padding: 4px 0;
+}
+
+.bc-memory__badge {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 8px;
+    background: var(--color-primary-element, #0082c9);
+    color: #fff;
+    align-self: center;
+}
+
+.bc-memory__actions {
+    display: flex;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.bc-memory__actions button,
+.bc-memory__add button,
+.bc-memory__add-row {
+    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--color-border, #444);
+    background: transparent;
+    color: var(--color-main-text, #222);
+    cursor: pointer;
+}
+
+.bc-memory__actions button.is-primary {
+    background: var(--color-primary-element, #0082c9);
+    border-color: transparent;
+    color: #fff;
+}
+
+.bc-memory__add-row {
+    align-self: flex-start;
+    margin: 4px 0 12px;
+}
+
+.bc-memory__add,
+.bc-memory__edit {
+    display: flex;
+    gap: 6px;
+    flex: 1;
+}
+
+.bc-memory__add {
+    margin-bottom: 6px;
+}
+
+.bc-memory__add input,
+.bc-memory__edit input,
+.bc-modal textarea {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 8px;
+    font: inherit;
+    font-size: 13px;
+    border: 1px solid var(--color-border, #444);
+    border-radius: 4px;
+    box-sizing: border-box;
+}
+
+.bc-memory__add input + input,
+.bc-memory__edit input + input {
+    flex: 0 0 34%;
+}
+
+.bc-memory__done summary {
+    cursor: pointer;
+    font-size: 13px;
+    margin: 12px 0 6px;
+}
+
+.bc-modal .bc-modal__field textarea {
+    width: 100%;
+    min-height: 64px;
+    resize: vertical;
+}

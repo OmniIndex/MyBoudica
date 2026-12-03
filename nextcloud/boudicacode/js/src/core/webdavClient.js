@@ -62,7 +62,9 @@
                     responseEl.getElementsByTagNameNS('DAV:', 'resourcetype')[0]
                         ?.getElementsByTagNameNS('DAV:', 'collection').length > 0;
                 const name = href.replace(/\/$/, '').split('/').pop();
-                return { name, href, isDirectory };
+                const modifiedText = responseEl.getElementsByTagNameNS('DAV:', 'getlastmodified')[0]?.textContent || '';
+                const lastModified = modifiedText ? Date.parse(modifiedText) || 0 : 0; // ms since 1970, 0 = unknown
+                return { name, href, isDirectory, lastModified };
             })
             .filter((entry) => entry.name && entry.name.length > 0);
     }
@@ -123,6 +125,18 @@
                 headers: { requesttoken: requestToken() },
             });
             return res.ok;
+        }
+
+        /** When a file last changed (ms since 1970), 0 when the server doesn't say, null when it doesn't exist. */
+        async lastModified(relativePath) {
+            const fullPath = joinPath(this.projectRoot, relativePath);
+            const res = await fetch(davUrl(fullPath), {
+                method: 'HEAD',
+                headers: { requesttoken: requestToken() },
+            });
+            if (res.status === 404) return null;
+            if (!res.ok) return 0;
+            return Date.parse(res.headers.get('Last-Modified') || '') || 0;
         }
 
         async writeFile(relativePath, content) {

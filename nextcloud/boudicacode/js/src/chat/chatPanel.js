@@ -17,7 +17,12 @@
     'use strict';
 
     const BoudicaCode = global.BoudicaCode || (global.BoudicaCode = {});
-    const { bus, EVENTS, AppState, BoudicaApi, PromptBuilder, ProjectScaffolder, DiffUtil } = BoudicaCode;
+    const { bus, EVENTS, AppState, BoudicaApi, PromptBuilder, ProjectScaffolder, DiffUtil, ProjectMemory, MemoryPanel, HandoffDialog } = BoudicaCode;
+
+    // How much of the session "Save for next time" gives the model: the
+    // latest messages, newest kept when it has to cut.
+    const HANDOFF_MAX_MESSAGES = 40;
+    const HANDOFF_MAX_CHARS = 12000;
 
     const EXTENSION_TO_STACK = {
         cpp: 'cpp', cc: 'cpp', cxx: 'cpp', h: 'cpp', hpp: 'cpp',
@@ -109,6 +114,10 @@
             // second, separate message repeating the same thing).
             this._onGlobalError = this._onGlobalError.bind(this);
             bus.on(EVENTS.ERROR, this._onGlobalError);
+
+            // Project memory: show where this person left the project last
+            // time whenever a project is opened (see _showLastTime).
+            bus.on(EVENTS.PROJECT_SELECTED, () => this._showLastTime());
         }
 
         _onGlobalError(event) {
@@ -118,7 +127,7 @@
 
         init() {
             this._renderShell();
-            this._ensureBoudicaSession();
+            this._ensureBoudicaSession().then(() => this._showLastTime());
         }
 
         /** Fire the auto-signup (see boudicaAuth.js) as soon as the panel loads, and let the person know either way — rather than waiting for their first message to discover it silently failed. */
@@ -140,6 +149,10 @@
         _renderShell() {
             this.mountEl.innerHTML = `
                 <div class="bc-chat">
+                    <div class="bc-chat__tools">
+                        <button type="button" data-action="memory" title="Your rules, facts and outstanding items for this project">Project memory</button>
+                        <button type="button" data-action="save" title="Save where you got to, so next time starts from here">Save for next time</button>
+                    </div>
                     <div class="bc-chat__log" data-role="log"></div>
                     <form class="bc-chat__form" data-role="form">
                         <textarea data-role="input" rows="4"
@@ -157,6 +170,11 @@
             this.stopBtn = this.mountEl.querySelector('[data-role="stop"]');
 
             this.stopBtn.addEventListener('click', () => this._activeController?.abort());
+            this.mountEl.querySelector('[data-action="memory"]').addEventListener('click', () => this._cmdMemory());
+            this.mountEl.querySelector('[data-action="save"]').addEventListener('click', () => {
+                if (this._activeController) return;
+                this._runWithLifecycle(() => this._cmdSave()).catch((err) => this._appendMessage('bot', err.message, false, 'error'));
+            });
 
             this.mountEl.querySelector('[data-role="form"]').addEventListener('submit', (e) => {
                 e.preventDefault();
@@ -320,6 +338,11 @@
          *                              most recent backup (default: 1,
          *                              the latest). See _backupFile().
          *   /status                    quick project summary
+         *   /memory                    your rules, facts and outstanding
+         *                              items for this project
+         *   /save                      save where you got to for next time
+         *   /remember <rule>           add a rule for this project
+         *   /fact <fact>               add a fact about this project
          *   /boudica-key <key>         manual override for your Boudica API
          *                              key (rarely needed — see
          *                              boudicaAuth.js; auto-signup using
@@ -340,6 +363,14 @@
                     return this._cmdRestore(argsRaw);
                 case 'status':
                     return this._cmdStatus();
+                case 'memory':
+                    return this._cmdMemory();
+                case 'save':
+                    return this._cmdSave();
+                case 'remember':
+                    return this._cmdRemember('rule', argsRaw);
+                case 'fact':
+                    return this._cmdRemember('fact', argsRaw);
                 case 'boudica-key':
                     return this._cmdBoudicaKey(argsRaw);
                 case 'help':
@@ -382,6 +413,7 @@
                 const reply = await BoudicaApi.send(this._sessionKey(), prompt, {
                     temperature: 0.7,
                     maxTokens: 2048,
+                    project: await this._projectContext([], text),
                     onToken: (partial) => this._setMessage(bubble, partial, true), // still pulsing — more tokens may still arrive
                     signal: this._activeController?.signal,
                 });
@@ -516,6 +548,7 @@
                 const raw = await BoudicaApi.send(this._sessionKey(), prompt, {
                     temperature: 0.7,
                     maxTokens: 8192,
+                    project: await this._projectContext([path], description),
                     signal: this._activeController?.signal,
                 });
                 const code = PromptBuilder.cleanCodeResponse(raw);
@@ -579,7 +612,8 @@
                 const headerRaw = await BoudicaApi.send(
                     this._sessionKey(),
                     PromptBuilder.buildHeaderPrompt('cpp', description, headerFilename),
-                    { temperature: 0.5, maxTokens: 2048, signal: this._activeController?.signal }
+                    { temperature: 0.5, maxTokens: 2048, signal: this._activeController?.signal,
+                      project: await this._projectContext([headerPath, cppPath], description) }
                 );
                 const headerCode = PromptBuilder.cleanCodeResponse(headerRaw);
                 if (!headerCode.trim()) {
@@ -593,7 +627,8 @@
                 const cppRaw = await BoudicaApi.send(
                     this._sessionKey(),
                     PromptBuilder.buildCreatePrompt('cpp', description, headerCode, headerFilename),
-                    { temperature: 0.5, maxTokens: 8192, signal: this._activeController?.signal }
+                    { temperature: 0.5, maxTokens: 8192, signal: this._activeController?.signal,
+                      project: await this._projectContext([headerPath, cppPath], description) }
                 );
                 let cppCode = PromptBuilder.cleanCodeResponse(cppRaw);
                 if (!cppCode.trim()) {
@@ -799,7 +834,8 @@
                 const editedRaw = await BoudicaApi.send(
                     this._sessionKey(),
                     PromptBuilder.buildEditPrompt(targetFile, currentContent, clarified, stack),
-                    { temperature: 0.2, maxTokens: 8192, signal: this._activeController?.signal }
+                    { temperature: 0.2, maxTokens: 8192, signal: this._activeController?.signal,
+                      project: await this._projectContext([targetFile], changeDescription) }
                 );
                 const updatedCode = PromptBuilder.cleanCodeResponse(editedRaw);
                 if (!updatedCode.trim()) {
@@ -873,8 +909,157 @@
                 `Commands: /new <name> <stack> (${ProjectScaffolder.SUPPORTED_STACKS.join('|')}), ` +
                 `/create <path> <description>, /edit <description> (edits the open file), ` +
                 `/restore <path> [N] (undo an AI edit), /status, ` +
+                `/memory (your rules and outstanding items for this project), /save (save where you got to for next time), ` +
+                `/remember <rule>, /fact <fact>, ` +
                 `/boudica-key <key>. Or just type normally to ask a question or, with a file open, request an edit.`
             );
+        }
+
+        // ─── Project memory ──────────────────────────────────────────
+        // See projectMemory.js. Everything here is per person: on a shared
+        // project nobody else sees these items.
+
+        /** Project memory for one request: the files it is about and the person's own words. */
+        _projectContext(files, query) {
+            if (!AppState.getProjectRoot()) return Promise.resolve(null);
+            return ProjectMemory.requestContext(this.davClient, files, query);
+        }
+
+        _cmdMemory() {
+            if (!this._requireProject()) return;
+            new MemoryPanel(this.davClient, {
+                onStart: (task) => this._startOn(task),
+                onChange: () => this._showLastTime(),
+            }).open();
+        }
+
+        async _cmdRemember(kind, argsRaw) {
+            if (!this._requireProject()) return;
+            const text = argsRaw.trim();
+            if (!text) {
+                this._appendMessage('bot', kind === 'rule'
+                    ? 'Usage: /remember <how you want things done in this project>, e.g. /remember use pytest for tests'
+                    : 'Usage: /fact <something true about this project>, e.g. /fact the database is Postgres 16');
+                return;
+            }
+            try {
+                await ProjectMemory.add(this.davClient, kind, text);
+                this._appendMessage('bot',
+                    kind === 'rule'
+                        ? `I'll follow this in this project from now on: "${text}". To limit it to some files, edit it in Project memory.`
+                        : `Noted for this project: "${text}".`,
+                    false, 'success');
+            } catch (err) {
+                this._appendMessage('bot', `Couldn't save that: ${err.message}`, false, 'error');
+            }
+        }
+
+        /** The visible conversation, oldest first, for "Save for next time". */
+        _transcript() {
+            const lines = Array.from(this.logEl.querySelectorAll('.bc-chat__message'))
+                .filter((m) => !m.classList.contains('bc-chat__message--pending') && !m.dataset.noTranscript)
+                .map((m) => `${m.classList.contains('bc-chat__message--user') ? 'Person' : 'Boudica'}: ${m.textContent.trim()}`)
+                .filter((line) => line.length > 9)
+                .slice(-HANDOFF_MAX_MESSAGES);
+            let text = lines.join('\n\n');
+            if (text.length > HANDOFF_MAX_CHARS) text = text.slice(text.length - HANDOFF_MAX_CHARS);
+            return text;
+        }
+
+        /** "Save for next time": Boudica drafts, the person checks and saves (HandoffDialog). */
+        async _cmdSave() {
+            if (!this._requireProject()) return;
+            const bubble = this._appendMessage('bot', 'Drafting where things stand…', true);
+            bubble.dataset.noTranscript = '1';
+            let openTasks = [];
+            try {
+                openTasks = (await ProjectMemory.list(this.davClient)).filter((i) => i.kind === 'task' && i.status === 'active');
+            } catch (err) {
+                this._setMessage(bubble, `Couldn't read this project's memory: ${err.message}`, false, 'error');
+                return;
+            }
+            const transcript = this._transcript();
+            const draft = { summary: '', openTasks, newItems: [], notes: [] };
+            if (transcript.split('\n').filter((l) => l.startsWith('Person: ')).length) {
+                try {
+                    const result = await ProjectMemory.draftHandoff(
+                        `${this._sessionKey()}:handoff`, transcript, openTasks, this._activeController?.signal);
+                    draft.summary = result.summary;
+                    draft.newItems = result.items;
+                    if (result.unreadable) draft.notes.push("Boudica's draft couldn't be read, so write where things stand yourself.");
+                    if (result.dropped) draft.notes.push(`${result.dropped} suggested item(s) were left out because they couldn't be found in this session.`);
+                } catch (err) {
+                    const { text, tone } = this._describeError(err, "Couldn't draft it");
+                    if (tone === 'warning') {   // Stop pressed
+                        this._setMessage(bubble, text, false, tone);
+                        return;
+                    }
+                    draft.notes.push(`${text}. Write where things stand yourself.`);
+                }
+            } else {
+                draft.notes.push('Nothing has been said in this session yet, so there is no draft. You can still write where things stand.');
+            }
+            bubble.remove();
+            new HandoffDialog(this.davClient, draft, {
+                onSaved: (count) => {
+                    const msg = this._appendMessage('bot',
+                        `Saved for next time: ${count} item${count === 1 ? '' : 's'} outstanding. When you open this project again it starts from here.`,
+                        false, 'success');
+                    msg.dataset.noTranscript = '1';
+                },
+            }).open();
+        }
+
+        /** "Start on this": the item goes into the message box for the person to send or adjust. */
+        _startOn(task) {
+            const files = (task.applies_to || '').trim();
+            this.inputEl.value = files ? `${task.content} (files: ${files})` : task.content;
+            this.inputEl.focus();
+        }
+
+        /**
+         * When a project opens: where this person left it last time (summary
+         * and outstanding items, each with "Start on this"). Nothing runs by
+         * itself. Shown once per project per page load, replaced when the
+         * project changes or the memory panel closes.
+         */
+        async _showLastTime() {
+            const root = AppState.getProjectRoot();
+            if (this._lastTimeEl) {
+                this._lastTimeEl.remove();
+                this._lastTimeEl = null;
+            }
+            if (!root || !this.logEl) return;
+            let items;
+            try {
+                items = await ProjectMemory.list(this.davClient);
+            } catch (err) {
+                return; // memory unreachable: say nothing here, the panel shows the error
+            }
+            if (AppState.getProjectRoot() !== root) return; // switched again meanwhile
+            const handoff = items.find((i) => i.kind === 'handoff');
+            const open = items.filter((i) => i.kind === 'task' && i.status === 'active');
+            if (!handoff && !open.length) return;
+
+            const el = BoudicaCode.memoryEl;
+            const list = el('ol', { class: 'bc-lasttime__list' });
+            for (const task of open) {
+                const stale = el('span', { class: 'bc-memory__stale' });
+                ProjectMemory.staleReason(this.davClient, task).then((why) => { if (why) stale.textContent = `May be out of date: ${why}`; });
+                list.appendChild(el('li', {},
+                    el('span', {}, task.content),
+                    task.applies_to ? el('span', { class: 'bc-memory__meta' }, task.applies_to) : null,
+                    stale,
+                    el('button', { type: 'button', class: 'bc-lasttime__start', onclick: () => this._startOn(task) }, 'Start on this')));
+            }
+            const card = el('div', { class: 'bc-lasttime', 'data-no-transcript': '1' },
+                el('div', { class: 'bc-lasttime__title' }, handoff ? `Last time (${handoff.created})` : 'Outstanding in this project'),
+                handoff ? el('p', { class: 'bc-lasttime__summary' }, handoff.content) : null,
+                open.length ? list : el('p', { class: 'bc-memory__meta' }, 'Nothing outstanding.'),
+                el('button', { type: 'button', class: 'bc-lasttime__more', onclick: () => this._cmdMemory() }, 'Project memory'));
+            this.logEl.appendChild(card);
+            this._lastTimeEl = card;
+            this.logEl.scrollTop = this.logEl.scrollHeight;
         }
 
         // ─── Helpers ─────────────────────────────────────────────────

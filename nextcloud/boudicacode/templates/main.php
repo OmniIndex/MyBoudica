@@ -62,6 +62,8 @@ script('boudicacode', 'src/chat/boudicaAuth');
 script('boudicacode', 'src/chat/boudicaApi');
 script('boudicacode', 'src/chat/promptBuilder');
 script('boudicacode', 'src/chat/diffUtil');
+script('boudicacode', 'src/memory/projectMemory');
+script('boudicacode', 'src/memory/memoryDialogs');
 script('boudicacode', 'src/project/projectScaffolder');
 script('boudicacode', 'src/project/projectCreator');
 script('boudicacode', 'src/project/newProjectDialog');

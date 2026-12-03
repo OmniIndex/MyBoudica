@@ -193,10 +193,40 @@
                 use_rag: false,
                 inference_type: 'code_assistant',
             };
+            // Project memory (2026-12-03): the person's own rules and facts
+            // for this project are added by the server. `files` are the
+            // project-relative paths the request is about (rules limited to
+            // some files only apply to those), `query` the person's own words
+            // (the prompt itself carries whole files, a poor thing to search
+            // with). See projectMemory.js.
+            if (opts.project && opts.project.id) {
+                body.project_id = opts.project.id;
+                if (opts.project.files && opts.project.files.length) body.project_files = opts.project.files.join('\n');
+                if (opts.project.query) body.project_query = String(opts.project.query).slice(0, 4000);
+            }
 
             return opts.onToken
                 ? this._sendStreaming(url, body, opts.onToken, opts.signal)
                 : this._sendOnce(url, body, opts.signal);
+        }
+
+        /**
+         * POST a JSON action to one of Boudica's own endpoints (e.g.
+         * /project_memory) with the same credentials as send(). Resolves
+         * with the parsed reply; rejects with the server's error text.
+         */
+        async postJson(path, payload) {
+            const { apiKey, userId } = await resolveCredentials();
+            const res = await wrapEndpointFetch(`${apiBase()}${path}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ...payload, api_key: apiKey, user_id: userId }),
+            });
+            const data = await res.json().catch(() => ({ success: false, error: `Boudica request failed (${res.status})` }));
+            if (!res.ok || data.success === false) {
+                throw new Error(data.error || `Boudica request failed (${res.status})`);
+            }
+            return data;
         }
 
         async _sendOnce(url, body, signal) {

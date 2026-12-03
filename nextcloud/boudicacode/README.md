@@ -422,3 +422,34 @@ above won't fix that iframe. Either point `HOME_URL` in
 `editorPanel.js` at a real destination on this Nextcloud's own domain,
 or add a matching `frame-src` rule if `https://boudi.ca` genuinely
 belongs there.
+
+## Project memory (0.6.0)
+
+Per person, per project rules, facts and session handoffs, stored in
+Boudica's database (`boudislm.learned_memory`, scope `project`; see
+boudica_slm `src/learned_memory.hpp` "Project memory" for the full rules)
+rather than in files, so only what is relevant is fetched for each request.
+
+- `js/src/memory/projectMemory.js`: the project id (random, written into
+  `.boudica_project.json` as `project_id` the first time memory is used,
+  never into a `.boudica_project.json` that isn't valid JSON), the
+  `/project_memory` CGI calls (list/add/update/delete/task_done/task_open/
+  save_handoff, always as the signed-in user), the handoff draft (model
+  call; an item is kept only if its quote is really in the session, same
+  word-pair test as the server's `quoted_in()`), and staleness checks.
+- `js/src/memory/memoryDialogs.js`: the Project memory panel and the
+  Save-for-next-time dialog.
+- `chatPanel.js`: the two buttons above the chat, `/memory`, `/save`,
+  `/remember`, `/fact`, the *Last time* card on project open, and
+  `project: {id, files, query}` on every create/edit/planning send.
+  The clarify step gets no project memory (it only restates the request).
+- `boudicaApi.js`: `send()` passes `project_id`/`project_files`/
+  `project_query`; the inference server adds the person's rules (those
+  for the files involved, or the whole project) and the facts close to
+  `project_query` just before `<USER_REQUEST>`, although
+  Boudica Code prompts say "No Memory" (that turns off chat memory only).
+  `postJson()` is for Boudica's other JSON endpoints.
+
+Needs an engine image with `/project_memory` (boudica_slm, 2026-12-03).
+Against an older engine the panel shows the server's error and requests
+work as before without memory.
