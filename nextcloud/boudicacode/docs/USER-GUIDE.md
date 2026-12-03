@@ -7,6 +7,41 @@ working directly on your Nextcloud files.
 
 ---
 
+## What's New (0.9)
+
+**Boudica reads your project once.** Press **Read project** under the
+chat (or type `/index`), and Boudica reads each file and notes what it is
+for. Questions, plans and documentation then draw on the whole project,
+with the files most related to your message read in full. The notes are
+kept in `.boudica/index.json` inside the project, so they move with it.
+Files Boudica changes are read again by themselves; after changing files
+yourself, press **Read project** again (only changed files are re-read).
+
+**Plan first, then do.** Work that needs several files (a feature with
+its tests, a new module and the code that uses it), or a request for a
+plan, now comes back as a **plan**: one line per file, saying what each
+gets. Untick what you don't want, edit a line, add a file, then press
+**Go**. Boudica writes the files in order, each one seeing the files
+already written, and shows them all in one review card: nothing is saved
+before **Apply**. Files you left out stay on the plan with **Do the
+rest**. Type `/plan <task>` to ask for a plan directly.
+
+**Documentation.** Ask for documentation (or type `/docs`) and Boudica
+plans a README for each part of the project, an `ARCHITECTURE.md` and the
+main `README.md`, from the project's folders. You check the list, then
+**Go**. Anything the code can't tell (a licence, a contact) is left as
+`[to fill in: ...]` for you, never made up.
+
+**A next step.** After you apply changes, Boudica may suggest one next
+step: code that nothing uses yet, a file without tests (when the project
+has tests), or a README that doesn't mention a new file. **Do it** or
+**Not now**; nothing happens unless you click.
+
+**Code no longer trips the safety filter.** Your project's files are now
+sent to Boudica separately from your message, so the safety checks read
+what you typed, not your code. Before this, a C++ file with
+`std::filesystem::path` in it could be refused as an injection attempt.
+
 ## What's New (0.8.0)
 
 **Bring in code you already have.** The new **⇣ Import** button in the

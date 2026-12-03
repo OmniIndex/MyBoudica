@@ -7,10 +7,14 @@
  * language the person writes — never by word lists (the old English-only
  * "create|build|make..." regex is gone).
  *
- *   question  explanation, advice, review, a plan, information — even about
- *             the open file. Nothing is written.
- *   change    existing files to change (default: the open file).
- *   create    a new file or program.
+ *   question  explanation, advice, review, information — even about the open
+ *             file. Nothing is written.
+ *   change    existing files to change (default: the open file), at most 3.
+ *   create    one new file or program.
+ *   task      several files created or changed together, or a plan asked
+ *             for first: plan -> check -> do (planner.js, step 4).
+ *   docs      documentation of the project or part of it (docsWriter.js,
+ *             step 5).
  *
  * The same call restates the request as one clear instruction, which the
  * edit prompt uses (it replaced the separate "clarify" call for free text,
@@ -42,17 +46,24 @@
             `Files in the project:\n${listed.length ? listed.join('\n') : '(none)'}${more}\n\n` +
             `Message:\n"""\n${message}\n"""\n\n` +
             `Reply with JSON only, no other text:\n` +
-            `{"intent": "question" or "change" or "create", "files": [...], "sure": true or false, "instruction": "..."}\n\n` +
-            `- "question": they want an answer: an explanation, advice, a review, an opinion, a plan or ` +
+            `{"intent": "question" or "change" or "create" or "task" or "docs", "files": [...], "sure": true or false, "instruction": "..."}\n\n` +
+            `- "question": they want an answer: an explanation, advice, a review, an opinion or ` +
             `information, including about the open file or the selected lines. Nothing gets written. Asking ` +
             `whether something could or should be changed, or how to do it, is a question.\n` +
             `- "change": they ask for code in existing files to be changed: fix, add to, remove, rename, ` +
             `refactor, reformat, comment. "files": the existing files that would be written, exactly as in the ` +
             `list (tests go in a test file, not in the code they test); when they name none, the open file.\n` +
-            `- "create": they ask for a new file or program that does not exist yet. "files": the new ` +
-            `file's path if they name one or it is clear from the project, else [].\n` +
+            `- "create": they ask for one new file or a small program in one file that does not exist yet. ` +
+            `"files": the new file's path if they name one or it is clear from the project, else [].\n` +
+            `- "task": the work needs several files created or changed together (for example a feature with ` +
+            `its tests, or a new module and the code that uses it), or they ask for a plan before anything is ` +
+            `written. "files": the existing files it is about, if any.\n` +
+            `- "docs": they ask for documentation FILES to be written or updated in the project: a README, an ` +
+            `ARCHITECTURE.md, a guide to the code saved as files. "files": the files or folders it is about, if any. ` +
+            `A summary, overview or explanation of the project to read in the chat is a "question", even when ` +
+            `they say "create" or "write" a summary.\n` +
             `- "sure": false when the message could reasonably be read two ways.\n` +
-            `- "instruction": for change or create, the request restated as one clear instruction in the ` +
+            `- "instruction": for change, create, task or docs, the request restated as one clear instruction in the ` +
             `language of the message, keeping every detail they gave and adding nothing they did not ask for; ` +
             `for a question, "".`
         );
@@ -96,8 +107,15 @@
             .filter((p) => p && !/\s/.test(p) && p.length < 300);
         named = Array.from(new Set(named));
 
+        if (intent === 'task' || intent === 'docs') {
+            return { intent, files: named.filter((p) => known.has(p)), sure, instruction, unreadable: false };
+        }
         if (intent === 'change') {
             let existing = named.filter((p) => known.has(p));
+            if (existing.length > MAX_CHANGE_FILES) {
+                // More files than one review card takes: plan it instead.
+                return { intent: 'task', files: existing, sure, instruction, unreadable: false };
+            }
             if (!existing.length && openFile && !named.some((p) => !known.has(p))) existing = [openFile];
             if (!existing.length) {
                 // A path that doesn't exist yet: the person may really be asking for a new file.

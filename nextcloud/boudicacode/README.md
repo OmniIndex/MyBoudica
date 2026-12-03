@@ -525,3 +525,42 @@ root README, build/marker files, source files nearest the top
 project file (it counted only the top folder and reported 0 on ts-1 for a
 three-file project, 2026-12-03). A stopgap until the project index (step 3).
 
+## Project index, plan/check/do, docs, suggestions (0.9)
+
+- **Files outside the message** (`boudicaApi.js` `splitCodeFiles`,
+  `PromptBuilder.filesPart`): a prompt builder wraps file contents in
+  U+E000/U+E001; `send()` moves that part into the request field
+  `code_files` and leaves `[[BOUDICA_CODE_FILES]]`, which the inference
+  server replaces *after* its input checks (engine `codefiles-wip-20261203a`,
+  CGI forwards `code_files` up to 400,000 chars, `code_assistant` requests
+  only). Fixes "matches a security filter" for any project with
+  `std::filesystem::` (the role-label rule matched "system:"; that rule is
+  also narrower now). **Needs that engine**: an older engine would send the
+  marker to the model with no files.
+- **Index** (`project/projectIndex.js`): `.boudica/index.json`, per file
+  `{hash, size, summary, names, at}`, one temperature-0 call per new or
+  changed file, names kept only if they occur in the file, saved every 5
+  files so Stop keeps progress. `rank()` = path/names (x3) and summary words
+  weighted by rarity across the index (no word lists). Re-indexed after
+  Apply (only if the project has an index). Questions list summaries
+  (9,000 chars) and read the 6 best-ranked files first.
+- **Plan -> check -> do** (`chat/planner.js`, `chat/planCard.js`): intent
+  `task` (also a change naming more than 3 files). Plan JSON checked against
+  the project (change only for existing files, safe relative paths, at most
+  10 steps); at most 6 files per Go; each step's prompt carries the files
+  already written for the task. Plan card line in the transcript, so Save
+  for next time sees what is not done.
+- **Docs** (`chat/docsWriter.js`): intent `docs` or `/docs`. Deterministic
+  list: module folders (subfolders of a wrapping folder such as `src/`, at
+  least 2 source files, at most 6), `ARCHITECTURE.md` (in `docs/` if that
+  exists) when there are 2+ modules, `README.md` last. A summary in the
+  chat stays a question.
+- **Suggestions** (`chat/suggestions.js`): after Apply, at most one, no model
+  call: a new non-entry source file nothing mentions, a source file without
+  a matching test (only if the project has tests), a README that lists files
+  but not a new one. "Do it" sends the request as if typed.
+- Local test 2026-12-03 (8B): summary of a C++ project with
+  `std::filesystem` answered correctly (was refused on ts-1); index of 8
+  files correct; a 4-file task (header, implementation, caller, test)
+  compiled and its test passed; docs for 2 modules + architecture + README
+  accurate.

@@ -1403,3 +1403,21 @@ html, body {
 .bc-import input[type='file'] { width: 100%; }
 .bc-import__hint { font-size: 12px; color: var(--color-text-maxcontrast); margin: 4px 0 8px; }
 .bc-projectbar__item-path { color: var(--color-text-maxcontrast); font-weight: normal; }
+
+/* ─── Plan card (planCard.js, 2026-12-03) ─────────────────────────── */
+.bc-plan__note { margin: 4px 0; font-size: 0.9em; opacity: 0.85; }
+.bc-plan__list { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.bc-plan__row { display: flex; align-items: flex-start; gap: 6px; padding: 4px; border-radius: 4px; background: var(--color-background-dark, rgba(127,127,127,0.08)); }
+.bc-plan__tick { display: flex; align-items: center; gap: 4px; min-width: 5.5em; padding-top: 4px; cursor: pointer; }
+.bc-plan__action { font-size: 0.75em; padding: 1px 5px; border-radius: 3px; text-transform: uppercase; letter-spacing: 0.03em; }
+.bc-plan__action--create { background: rgba(46, 160, 67, 0.18); }
+.bc-plan__action--change { background: rgba(210, 153, 34, 0.2); }
+.bc-plan__fields { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bc-plan__fields input { width: 100%; margin: 0; min-height: 28px; font-size: 0.9em; }
+.bc-plan__path { font-family: var(--font-face-monospace, monospace); }
+.bc-plan__status { font-size: 0.8em; white-space: nowrap; padding-top: 6px; }
+.bc-plan__status--working { opacity: 0.8; font-style: italic; }
+.bc-plan__status--done { color: var(--color-success, #2ea043); }
+.bc-plan__status--failed { color: var(--color-error, #d1242f); white-space: normal; max-width: 12em; }
+.bc-plan__remove { min-height: 28px; padding: 0 8px; }
+.bc-chat__suggestion-actions { display: inline-flex; gap: 6px; margin-left: 4px; }

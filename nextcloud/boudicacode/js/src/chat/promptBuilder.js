@@ -32,6 +32,16 @@
     const BoudicaCode = global.BoudicaCode || (global.BoudicaCode = {});
 
     /**
+     * Marks file contents in a prompt: boudicaApi.js sends the marked part in
+     * the request's "code_files" field, so the server's input checks read
+     * only the request, not the code (see boudicaApi.js splitCodeFiles).
+     * One marked part per prompt.
+     */
+    function filesPart(text) {
+        return text ? `\uE000${text}\uE001` : '';
+    }
+
+    /**
      * Rejects change requests that embed literal code snippets, which
      * tend to confuse the model into echoing them back verbatim rather
      * than understanding the intent. Ported from validate_edit_request().
@@ -69,7 +79,7 @@
         const headerClause = headerContext
             ? `\n\nThis is the implementation file for a header that already exists${headerFilename ? ` and has been saved as \`${headerFilename}\`` : ''}. ` +
               `It must match this header exactly — same function signatures, same class members, same names, nothing added or renamed:\n` +
-              `${headerContext}\n` +
+              `${filesPart(headerContext)}\n` +
               (headerFilename
                   ? `\nYour #include directive for this header MUST be exactly \`#include "${headerFilename}"\` — do not invent a ` +
                     `different filename (e.g. one based on the class name); the file only exists on disk as \`${headerFilename}\`.\n`
@@ -202,7 +212,7 @@
             `call tools, or perform any of the program's actions yourself. The finished program will do ` +
             `that itself when someone runs it later; your job is only to write the code that will do it.\n` +
             `Current file (line numbers shown for reference only, do not include them in your output):\n` +
-            `${preview}\n\n` +
+            `${filesPart(preview)}\n\n` +
             `Output ONLY the complete, updated file contents. No markdown, no explanations, no code fences, ` +
             `no line numbers.`
         );
@@ -234,6 +244,8 @@
     const MAX_OVERVIEW_FILES = 12;
     const MAX_OVERVIEW_CHARS = 20000;
     const MAX_LISTED_FILES = 150;
+    const MAX_SUMMARY_LIST_CHARS = 9000;          // file summaries in a question (the rest: paths only)
+    const MAX_OVERVIEW_CHARS_WITH_INDEX = 14000;  // whole files read when summaries are there too
     const MARKER_FILES = ['CMakeLists.txt', 'Makefile', 'package.json', 'tsconfig.json', 'pyproject.toml', 'setup.py',
         'requirements.txt', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'Cargo.toml', 'go.mod'];
     const TEXT_FILE_RE = /\.(c|cc|cpp|cxx|h|hh|hpp|hxx|py|js|mjs|cjs|ts|tsx|jsx|java|kt|go|rs|rb|php|cs|sh|bash|bat|cmd|ps1|sql|json|ya?ml|toml|ini|cfg|md|txt|rst|html|css|xml|gradle|cmake)$/i;
@@ -248,7 +260,7 @@
      * @param {{named?: string[], open?: string|null}} [opts]
      * @returns {string[]}
      */
-    function pickOverviewFiles(files, { named = [], open = null } = {}) {
+    function pickOverviewFiles(files, { named = [], open = null, ranked = [] } = {}) {
         const known = new Set(files || []);
         const picked = [];
         const add = (p) => {
@@ -256,6 +268,7 @@
             if (TEXT_FILE_RE.test(p) || MARKER_FILES.includes(p.split('/').pop())) picked.push(p);
         };
         for (const p of named) add(p);
+        for (const p of ranked.slice(0, 6)) add(p);   // most related to the question (projectIndex.js rank)
         for (const p of files || []) if (!p.includes('/') && /^readme(\.(md|markdown|txt|rst))?$/i.test(p)) add(p);
         for (const name of MARKER_FILES) add(name);
         const depth = (p) => p.split('/').length;
@@ -277,6 +290,8 @@
      * @param {{startLine: number, endLine: number, text: string}} [context.selection]
      * @param {string[]} [context.files] - every file in the project
      * @param {Array<{path: string, content: string}>} [context.overview] - read by the caller, in pickOverviewFiles order
+     * @param {Object<string, string>} [context.summaries] - path -> what the file is for (projectIndex.js)
+     * @param {string[]} [context.ranked] - files most related to the question first
      */
     function buildQuestionPrompt(stack, status, question, context = {}) {
         const languages = (status.languages || []).join(', ');
@@ -291,12 +306,31 @@
                 : `\nThe file ${context.path} is open; it is too long to include in full.\n`;
         }
         const files = Array.isArray(context.files) ? context.files : null;
-        const listBlock = files
-            ? `- Files (${files.length}${files.length > MAX_LISTED_FILES ? `, first ${MAX_LISTED_FILES} shown` : ''}):\n` +
-              (files.length ? files.slice(0, MAX_LISTED_FILES).map((p) => `  ${p}`).join('\n') : '  (none)') + '\n'
-            : `- Files: ${status.files ?? '?'}\n`;
+        const sums = context.summaries || {};
+        const haveSums = Object.keys(sums).length > 0;
+        let listBlock;
+        if (!files) {
+            listBlock = `- Files: ${status.files ?? '?'}\n`;
+        } else if (!haveSums) {
+            listBlock = `- Files (${files.length}${files.length > MAX_LISTED_FILES ? `, first ${MAX_LISTED_FILES} shown` : ''}):\n` +
+                (files.length ? files.slice(0, MAX_LISTED_FILES).map((p) => `  ${p}`).join('\n') : '  (none)') + '\n';
+        } else {
+            // With the index: what each file is for, the files most related
+            // to the question first; past the budget, bare paths.
+            const ranked = (context.ranked || []).filter((p) => files.includes(p));
+            const order = ranked.concat(files.filter((p) => !ranked.includes(p)));
+            const lines = [];
+            let used = 0;
+            for (const p of order.slice(0, MAX_LISTED_FILES)) {
+                const line = sums[p] && used < MAX_SUMMARY_LIST_CHARS ? `  ${p}: ${sums[p]}` : `  ${p}`;
+                used += line.length;
+                lines.push(line);
+            }
+            listBlock = `- Files (${files.length}${files.length > MAX_LISTED_FILES ? `, ${MAX_LISTED_FILES} shown` : ''}), ` +
+                `with what each is for where known (the files most related to the question first):\n${lines.join('\n')}\n`;
+        }
         let overviewBlock = '';
-        let room = MAX_OVERVIEW_CHARS;
+        let room = haveSums ? MAX_OVERVIEW_CHARS_WITH_INDEX : MAX_OVERVIEW_CHARS;
         const shown = [];
         for (const f of context.overview || []) {
             if (room < 400 || typeof f.content !== 'string') break;
@@ -323,9 +357,7 @@
             `- Name: ${status.name || 'unknown'}\n` +
             `- Languages: ${languages}\n` +
             listBlock +
-            fileBlock +
-            overviewBlock +
-            selectionBlock +
+            filesPart(fileBlock + overviewBlock + selectionBlock) +
             `\nQuestion: ${question}`
         );
     }
@@ -380,6 +412,7 @@
         buildPlanningPrompt,
         buildQuestionPrompt,
         pickOverviewFiles,
+        filesPart,
         cleanCodeResponse,
     };
 })(window);

@@ -111,6 +111,29 @@
         }
     }
 
+    // Project files travel in their own request field, "code_files"
+    // (2026-12-03): inline, every input check on the server read code as if
+    // the person had typed it, and a C++ header with std::filesystem::path
+    // was refused as an injection attempt. A prompt builder marks the part of
+    // its prompt that is file contents with these two characters
+    // (PromptBuilder.filesPart()); send() moves that part into code_files and
+    // leaves the marker the inference server replaces it at.
+    const FILES_START = '\uE000';
+    const FILES_END = '\uE001';
+    const CODE_FILES_MARKER = '[[BOUDICA_CODE_FILES]]';
+
+    /** @returns {{prompt: string, files: string}} */
+    function splitCodeFiles(text) {
+        const start = text.indexOf(FILES_START);
+        const end = start === -1 ? -1 : text.indexOf(FILES_END, start + 1);
+        const strip = (t) => t.replace(/[\uE000\uE001]/g, '');
+        if (start === -1 || end === -1) return { prompt: strip(text), files: '' };
+        return {
+            prompt: strip(text.slice(0, start)) + CODE_FILES_MARKER + strip(text.slice(end + 1)),
+            files: strip(text.slice(start + 1, end)),
+        };
+    }
+
     class BoudicaApi {
         constructor() {
             // Ported from chat-api.js's _sharedIsolatedSessions: reuse the
@@ -178,8 +201,9 @@
             const sessionId = this._effectiveSessionId(baseSessionId, promptText);
             const { apiKey, userId } = await resolveCredentials();
             const url = `${apiBase()}/chat`;
+            const split = splitCodeFiles(String(promptText));
             const body = {
-                prompt: promptText,
+                prompt: split.prompt,
                 session_id: sessionId,
                 user_id: userId,
                 user_email: '',
@@ -193,6 +217,7 @@
                 use_rag: false,
                 inference_type: 'code_assistant',
             };
+            if (split.files) body.code_files = split.files;
             // Project memory (2026-12-03): the person's own rules and facts
             // for this project are added by the server. `files` are the
             // project-relative paths the request is about (rules limited to
@@ -310,4 +335,5 @@
 
     // Singleton — one set of isolated-session bookkeeping for the whole app.
     BoudicaCode.BoudicaApi = new BoudicaApi();
+    BoudicaCode.BoudicaApi.splitCodeFiles = splitCodeFiles;
 })(window);

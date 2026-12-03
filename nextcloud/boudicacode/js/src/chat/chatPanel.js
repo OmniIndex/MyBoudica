@@ -17,7 +17,11 @@
     'use strict';
 
     const BoudicaCode = global.BoudicaCode || (global.BoudicaCode = {});
-    const { bus, EVENTS, AppState, BoudicaApi, PromptBuilder, ProjectScaffolder, ProjectMemory, MemoryPanel, HandoffDialog, IntentRouter, ProposalCard, FileSearch } = BoudicaCode;
+    const { bus, EVENTS, AppState, BoudicaApi, PromptBuilder, ProjectScaffolder, ProjectMemory, MemoryPanel, HandoffDialog, IntentRouter, ProposalCard, FileSearch, ProjectIndex, Planner, PlanCard, DocsWriter, Suggestions } = BoudicaCode;
+
+    // A question in a project with more files than this that hasn't been
+    // read yet (projectIndex.js) offers "Read the project".
+    const INDEX_HINT_MIN_FILES = 12;
 
     // How much of the session "Save for next time" gives the model: the
     // latest messages, newest kept when it has to cut.
@@ -118,6 +122,13 @@
             this._fileListCache = null;
             const dropFileList = () => { this._fileListCache = null; };
             for (const ev of [EVENTS.PROJECT_SELECTED, EVENTS.FILE_CREATED, EVENTS.FILE_DELETED, EVENTS.FILE_RENAMED]) bus.on(ev, dropFileList);
+
+            // The project index (projectIndex.js): read once per project, kept
+            // until it is updated. Every update runs through one chain, so two
+            // never write .boudica/index.json at the same time.
+            this._indexCache = null;
+            this._indexChain = Promise.resolve();
+            bus.on(EVENTS.PROJECT_SELECTED, () => { this._indexCache = null; });
         }
 
         _onGlobalError(event) {
@@ -152,6 +163,7 @@
                     <div class="bc-chat__tools">
                         <button type="button" data-action="memory" title="Your rules, facts and outstanding items for this project">Project memory</button>
                         <button type="button" data-action="save" title="Save where you got to, so next time starts from here">Save for next time</button>
+                        <button type="button" data-action="index" title="Boudica reads every file once and notes what it is for, so it can answer about, plan in and document the whole project">Read project</button>
                     </div>
                     <div class="bc-chat__log" data-role="log"></div>
                     <form class="bc-chat__form" data-role="form">
@@ -175,6 +187,8 @@
                 if (this._activeController) return;
                 this._runWithLifecycle(() => this._cmdSave()).catch((err) => this._appendMessage('bot', err.message, false, 'error'));
             });
+
+            this.mountEl.querySelector('[data-action="index"]').addEventListener('click', () => this._startIndex());
 
             this.mountEl.querySelector('[data-role="form"]').addEventListener('submit', (e) => {
                 e.preventDefault();
@@ -365,6 +379,18 @@
                     return this._cmdStatus();
                 case 'memory':
                     return this._cmdMemory();
+                case 'index':
+                    return this._cmdIndex();
+                case 'docs':
+                    if (!this._requireProject()) return;
+                    return this._planDocs(argsRaw || 'Write documentation for the project.', [], null);
+                case 'plan':
+                    if (!this._requireProject()) return;
+                    if (!argsRaw) {
+                        this._appendMessage('bot', 'Usage: /plan <what you want done>: Boudica plans it file by file for you to check before anything is written.', false, 'warning');
+                        return;
+                    }
+                    return this._planTask(argsRaw, [], argsRaw, null);
                 case 'save':
                     return this._cmdSave();
                 case 'remember':
@@ -423,6 +449,12 @@
             if (intent.intent === 'create') {
                 return this._handleCreate(text, intent, bubble);
             }
+            if (intent.intent === 'task') {
+                return this._planTask(PromptBuilder.cleanClarifiedResponse(intent.instruction, text), intent.files, text, bubble);
+            }
+            if (intent.intent === 'docs') {
+                return this._planDocs(PromptBuilder.cleanClarifiedResponse(intent.instruction, text), intent.files, bubble);
+            }
             if (intent.noFile) {
                 this._setMessage(bubble, "It sounds like you want code changed, but I couldn't tell which file. Open the file, or name it in your message, and ask again.", false, 'warning');
                 return;
@@ -453,8 +485,13 @@
             // the files the question names, main sources), within a budget.
             const files = AppState.getProjectRoot() ? await this._projectFiles() : null;
             const overview = [];
+            let summaries = null;
+            let ranked = [];
             if (files) {
-                for (const p of PromptBuilder.pickOverviewFiles(files, { named, open: content !== null ? path : null })) {
+                const index = await this._projectIndex();
+                summaries = ProjectIndex.summaries(index, files);
+                ranked = ProjectIndex.rank(index, files, `${text} ${path || ''}`);
+                for (const p of PromptBuilder.pickOverviewFiles(files, { named, open: content !== null ? path : null, ranked })) {
                     const fileText = await this._currentContent(p);
                     if (typeof fileText === 'string' && !fileText.includes('\u0000')) overview.push({ path: p, content: fileText });
                 }
@@ -465,6 +502,8 @@
                 selection: selection || undefined,
                 files: files || undefined,
                 overview,
+                summaries: summaries || undefined,
+                ranked,
             });
             this._setMessage(bubble, '…', true);
             try {
@@ -479,6 +518,7 @@
                 bus.emit(EVENTS.CHAT_MESSAGE_RECEIVED, { reply });
                 const openFile = AppState.getCurrentFilePath();
                 if (openFile && AppState.getProjectRoot()) this._offerChangeInstead(bubble, openFile, text);
+                if (files && !Object.keys(summaries || {}).length) this._offerIndex(bubble, files);
             } catch (err) {
                 const { text: msg, tone } = this._describeError(err, "Couldn't reach Boudica");
                 if (tone === 'error') {
@@ -1007,6 +1047,7 @@
                     }
                 }
                 this._fileListCache = null;
+                this._reindexInBackground(card.files.map((f) => f.path));
                 // The review tabs close (finish -> onFinish); show the saved result in its normal tab.
                 const first = card.files[0].path;
                 const n = card.files.length;
@@ -1015,6 +1056,7 @@
                     (restorable.length ? ` To undo: /restore ${restorable[0]}${restorable.length > 1 ? ' (and the same for the others)' : ''}.` : ''),
                     'success');
                 bus.emit(EVENTS.FILE_OPEN_REQUESTED, { path: first });
+                this._suggestNext(card.files, root);
             } catch (err) {
                 card.setBusy(false, 'Not saved yet.');
                 card.showNote(`Couldn't save: ${err.message}. Apply tries every file again.`, 'error');
@@ -1057,6 +1099,344 @@
             });
         }
 
+        // ─── Plan -> check -> do (step 4, planner.js) and docs (step 5, docsWriter.js) ───
+
+        /** Files worth reading whole for a plan or a document: their contents, binary files left out. */
+        async _readFiles(paths) {
+            const out = [];
+            for (const p of paths) {
+                const content = await this._currentContent(p);
+                if (content !== null && !content.includes('\u0000')) out.push({ path: p, content });
+            }
+            return out;
+        }
+
+        /** The plan for `request` as a plan card (Planner): nothing is written before Go, nothing saved before Apply. */
+        async _planTask(request, named, originalText, bubble, previous = null) {
+            bubble = bubble || this._appendMessage('bot', '', true);
+            const root = AppState.getProjectRoot();
+            this._setMessage(bubble, 'Planning the work…', true);
+            let plan;
+            let stack;
+            try {
+                const files = await this._projectFiles();
+                const index = await this._projectIndex();
+                const ranked = ProjectIndex.rank(index, files, request);
+                stack = await this._resolveStack(named[0] || null);
+                const read = await this._readFiles(PromptBuilder.pickOverviewFiles(files, { named, ranked }).slice(0, 6));
+                const asked = previous ? `${request}\n\nThe previous plan was:\n${previous}` : request;
+                const raw = await BoudicaApi.send(
+                    `${this._sessionKey()}:plan`,
+                    Planner.buildPlanPrompt({ stack, request: asked, files, summaries: ProjectIndex.summaries(index, files), ranked, read }),
+                    { temperature: 0.2, maxTokens: 2000, signal: this._activeController?.signal,
+                      project: await this._projectContext(named, originalText) }
+                );
+                plan = Planner.parsePlan(raw, { files });
+            } catch (err) {
+                const { text: msg, tone } = this._describeError(err, "Couldn't plan it");
+                if (tone === 'error') {
+                    this._setMessageWithRetry(bubble, msg, tone, () => this._runWithLifecycle(() => this._planTask(request, named, originalText, bubble, previous)));
+                } else {
+                    this._setMessage(bubble, msg, false, tone);
+                }
+                return;
+            }
+            if (AppState.getProjectRoot() !== root) {
+                this._setMessage(bubble, 'The project changed while Boudica was planning. Ask again.', false, 'warning');
+                return;
+            }
+            if (plan.unreadable || !plan.steps.length) {
+                this._setMessageWithRetry(bubble, "Boudica didn't return a plan it could use. Try again, or say which files should change.", 'warning',
+                    () => this._runWithLifecycle(() => this._planTask(request, named, originalText, bubble, previous)));
+                return;
+            }
+            const notes = [];
+            if (plan.note) notes.push(plan.note);
+            if (plan.cut) notes.push(`The plan had ${plan.cut} more step${plan.cut === 1 ? '' : 's'} than shown; do these first, then ask for the rest.`);
+            if (plan.dropped.length) notes.push(`Left out (not a usable path inside the project): ${plan.dropped.join(', ')}.`);
+            const steps = plan.steps.map((s, i) => ({ ...s, ticked: i < Planner.MAX_RUN_STEPS }));
+            this._showPlan(bubble, {
+                title: 'Plan',
+                request,
+                steps,
+                note: notes.join(' '),
+                onRefine: (card, change) => {
+                    this._appendMessage('user', change);
+                    const before = card.rows.filter((r) => r.path).map((r) => `- ${r.path}: ${r.what}`).join('\n');
+                    card.finish('replaced', 'Replaced by the new plan below.');
+                    return this._planTask(`${request}\nChanges to the plan: ${change}`, named, change, null, before);
+                },
+                writeOne: async ({ row, current, written, steps: all }) => {
+                    const raw = await BoudicaApi.send(
+                        this._sessionKey(),
+                        Planner.buildStepPrompt({ stack, request, step: { action: row.action, path: row.path, what: row.what }, steps: all, written, current }),
+                        { temperature: 0.2, maxTokens: 8192, signal: this._activeController?.signal,
+                          project: await this._projectContext([row.path], request) }
+                    );
+                    return PromptBuilder.cleanCodeResponse(raw);
+                },
+            });
+        }
+
+        /** Documentation: the documents from the project's folders (DocsWriter.planDocs) as a plan card. */
+        async _planDocs(request, scope, bubble) {
+            bubble = bubble || this._appendMessage('bot', '', true);
+            this._setMessage(bubble, 'Looking at how the project is laid out…', true);
+            const files = await this._projectFiles();
+            const index = await this._projectIndex();
+            const docs = DocsWriter.planDocs(files, { scope });
+            const max = Planner.MAX_RUN_STEPS;
+            // Too many to write at once: the README and ARCHITECTURE stay ticked, the smallest modules wait.
+            const keep = new Set(docs.filter((d) => d.kind !== 'module').map((d) => d.path));
+            for (const d of docs.filter((x) => x.kind === 'module')) if (keep.size < max) keep.add(d.path);
+            const notes = [];
+            const cov = ProjectIndex.coverage(index, files);
+            if (cov.indexable > INDEX_HINT_MIN_FILES && cov.indexed < cov.indexable / 2) {
+                notes.push(`Boudica hasn't read most of this project yet (${cov.indexed} of ${cov.indexable} files). The documents will be better after Read project.`);
+            }
+            if (keep.size < docs.length) notes.push(`At most ${max} documents at a time: the others are unticked, for a second round.`);
+            const card = this._showPlan(bubble, {
+                title: 'Documentation plan',
+                request,
+                steps: docs.map((d) => ({ ...d, ticked: keep.has(d.path) })),
+                note: notes.join(' '),
+                writeOne: async ({ row, current, written }) => {
+                    const doc = DocsWriter.docFor(row.path, row.what);
+                    const now = await this._projectFiles();
+                    const idx = await this._projectIndex();
+                    const ranked = ProjectIndex.rank(idx, now, `${doc.folder || ''} ${row.what}`);
+                    const read = await this._readFiles(DocsWriter.pickDocFiles(doc, now, ranked).slice(0, 6));
+                    const raw = await BoudicaApi.send(
+                        `${this._sessionKey()}:docs`,
+                        DocsWriter.buildDocPrompt({
+                            stack: (await this._resolveStack(null)) || 'general', request, doc, files: now,
+                            summaries: ProjectIndex.summaries(idx, now), read, current,
+                            written: written.filter((w) => /\.md$/i.test(w.path)),
+                        }),
+                        { temperature: 0.3, maxTokens: 4096, signal: this._activeController?.signal,
+                          project: await this._projectContext([row.path], request) }
+                    );
+                    return DocsWriter.cleanDoc(raw);
+                },
+            });
+            if (cov.indexable > INDEX_HINT_MIN_FILES && cov.indexed < cov.indexable / 2) {
+                const button = BoudicaCode.memoryEl('button', { type: 'button', class: 'bc-chat__retry-btn bc-chat__instead-btn',
+                    onclick: () => { button.remove(); this._startIndex(); } }, 'Read the project first');
+                card.el.appendChild(button);
+            }
+        }
+
+        /**
+         * Replaces `bubble` with a plan card. Go writes the ticked files in
+         * order, each given the files already written for the task, then shows
+         * them all in one review card.
+         * @param {object} o - title, request, steps, note, writeOne({row, current, written, steps}) -> text, onRefine?
+         */
+        _showPlan(bubble, o) {
+            const root = AppState.getProjectRoot();
+            const written = [];   // across rounds of the same plan
+            const card = new PlanCard({
+                title: o.title,
+                request: o.request,
+                steps: o.steps,
+                note: o.note,
+                maxRun: Planner.MAX_RUN_STEPS,
+                onGo: (c, rows) => {
+                    if (this._activeController) {
+                        c.showNote('Boudica is busy with another request. Wait for it (or press Stop), then Go.', 'warning');
+                        return;
+                    }
+                    this._runWithLifecycle(() => this._runPlan(c, rows, root, written, o.writeOne))
+                        .catch((err) => this._appendMessage('bot', err.message, false, 'error'));
+                },
+                onRefine: o.onRefine ? (c, change) => {
+                    if (this._activeController) {
+                        c.showNote('Boudica is busy with another request. Wait for it (or press Stop), then ask again.', 'warning');
+                        return;
+                    }
+                    this._runWithLifecycle(() => o.onRefine(c, change))
+                        .catch((err) => this._appendMessage('bot', err.message, false, 'error'));
+                } : null,
+            });
+            bubble.replaceWith(card.el);
+            this.logEl.scrollTop = this.logEl.scrollHeight;
+            return card;
+        }
+
+        async _runPlan(card, rows, root, written, writeOne) {
+            if (AppState.getProjectRoot() !== root) {
+                card.showNote(`This plan is for another project (${root || 'home'}). Open that project to run it.`, 'warning');
+                return;
+            }
+            card.showNote('');
+            card.setBusy(true, `Writing ${rows.length} file${rows.length === 1 ? '' : 's'}… Nothing is saved before you Apply.`);
+            const all = card.rows.filter((r) => r.path).map((r) => ({ path: r.path, what: r.what }));
+            const results = [];
+            let stopped = false;
+            for (const row of rows) {
+                if (AppState.getProjectRoot() !== root) {
+                    stopped = true;
+                    break;
+                }
+                const current = await this._currentContent(row.path);
+                card.setAction(row, current !== null ? 'change' : 'create');
+                if (current !== null && (current.split('\n').length > MAX_EDIT_LINES || current.length > MAX_EDIT_CHARS)) {
+                    card.setRowStatus(row, 'skipped: too large to rewrite whole', 'failed');
+                    continue;
+                }
+                card.setRowStatus(row, 'writing…', 'working');
+                let text;
+                try {
+                    text = await writeOne({ row, current, written, steps: all });
+                } catch (err) {
+                    if (err && err.name === 'AbortError') {
+                        card.setRowStatus(row, 'stopped', 'neutral');
+                        stopped = true;
+                        break;
+                    }
+                    card.setRowStatus(row, `failed: ${err.message}`, 'failed');
+                    continue;
+                }
+                if (!text || !text.trim()) {
+                    card.setRowStatus(row, 'failed: Boudica returned nothing', 'failed');
+                    continue;
+                }
+                const after = ensureTrailingNewline(text);
+                if (current !== null && after === ensureTrailingNewline(current)) {
+                    card.setRowStatus(row, 'no change needed', 'done');
+                    continue;
+                }
+                results.push({ path: row.path, before: current, after });
+                written.push({ path: row.path, content: after });
+                card.setRowStatus(row, 'written', 'done');
+            }
+            const n = results.length;
+            const summary = n
+                ? `${n} file${n === 1 ? '' : 's'} written${stopped ? ' before it stopped' : ''}, shown for review below. Nothing is saved before Apply.`
+                : stopped ? 'Stopped before any file was written.' : 'No file was written.';
+            card.afterRun(summary);
+            if (!n) return;
+            const bubble = this._appendMessage('bot', '', true);
+            this._showProposal(bubble, {
+                title: n === 1 ? `Proposed: ${results[0].path}` : `Proposed: ${n} files`,
+                instruction: card.opts.request,
+                files: results,
+            });
+        }
+
+        // ─── After Apply: one suggestion (step 6, suggestions.js) ─────
+
+        async _suggestNext(saved, root) {
+            let suggestion = null;
+            try {
+                const files = await this._projectFiles();
+                const readme = files.includes('README.md') ? await this._currentContent('README.md') : null;
+                suggestion = await Suggestions.suggest({
+                    saved,
+                    files,
+                    readme,
+                    mentionedElsewhere: async (query, path) => {
+                        const r = await FileSearch.searchProject(this.davClient, query, { maxMatches: 20, maxMatchesPerFile: 1 });
+                        return r.matches.some((m) => m.path !== path && !m.path.startsWith('.boudica/'));
+                    },
+                });
+            } catch (err) {
+                return;   // a suggestion is a nicety: never an error
+            }
+            if (!suggestion || AppState.getProjectRoot() !== root) return;
+            const el = BoudicaCode.memoryEl;
+            const msg = this._appendMessage('bot', `${suggestion.text} `, false);
+            msg.dataset.transcript = `Suggested next: ${suggestion.text}`;
+            msg.classList.add('bc-chat__suggestion');
+            const actions = el('span', { class: 'bc-chat__suggestion-actions' },
+                el('button', { type: 'button', class: 'bc-chat__retry-btn', title: suggestion.request, onclick: () => {
+                    if (this._activeController) return;
+                    actions.remove();
+                    this._handleSubmit(suggestion.request);
+                } }, 'Do it'),
+                el('button', { type: 'button', class: 'bc-chat__retry-btn', onclick: () => msg.remove() }, 'Not now'));
+            msg.appendChild(actions);
+            this.logEl.scrollTop = this.logEl.scrollHeight;
+        }
+
+        // ─── Project index (step 3, projectIndex.js) ──────────────────
+
+        async _projectIndex() {
+            const root = AppState.getProjectRoot();
+            if (!root) return { version: 1, files: {} };
+            if (this._indexCache && this._indexCache.root === root) return this._indexCache.index;
+            const index = await ProjectIndex.load(this.davClient);
+            if (AppState.getProjectRoot() === root) this._indexCache = { root, index };
+            return index;
+        }
+
+        /** The "Read project" button: like /index, unless Boudica is busy. */
+        _startIndex() {
+            if (this._activeController) return;
+            if (!this._requireProject()) return;
+            this._appendMessage('user', 'Read the project');
+            this._runWithLifecycle(() => this._cmdIndex()).catch((err) => this._appendMessage('bot', err.message, false, 'error'));
+        }
+
+        /** "/index": summarise new and changed files, with progress; Stop keeps what is done. */
+        async _cmdIndex() {
+            if (!this._requireProject()) return;
+            const root = AppState.getProjectRoot();
+            const bubble = this._appendMessage('bot', 'Listing the project…', true);
+            const files = await this._projectFiles();
+            const run = () => ProjectIndex.update(this.davClient, files, {
+                sessionKey: `${this._sessionKey()}:index`,
+                signal: this._activeController?.signal,
+                onProgress: ({ done, total, path }) => {
+                    if (path) this._setMessage(bubble, `Reading the project: ${done + 1} of ${total} files (${path})…`, true);
+                },
+            });
+            let result;
+            try {
+                result = await (this._indexChain = this._indexChain.catch(() => {}).then(run));
+            } catch (err) {
+                this._indexCache = null;
+                const { text, tone } = this._describeError(err, "Couldn't read the project");
+                this._setMessage(bubble, tone === 'warning' ? 'Stopped. What was read so far is kept; Read project carries on from there.' : text, false, tone);
+                return;
+            }
+            if (AppState.getProjectRoot() === root) this._indexCache = { root, index: result.index };
+            const n = (x) => x.toLocaleString();
+            const parts = [`Read the project: ${n(result.summarised)} file${result.summarised === 1 ? '' : 's'} summarised, ${n(result.unchanged)} unchanged since last time.`];
+            if (result.failed.length) parts.push(`Couldn't summarise ${result.failed.length}: ${result.failed.slice(0, 8).join(', ')}${result.failed.length > 8 ? ', …' : ''}. Read project tries them again.`);
+            if (result.skipped.length) parts.push(`Too large or not text, listed only: ${result.skipped.slice(0, 8).join(', ')}${result.skipped.length > 8 ? ', …' : ''}.`);
+            parts.push('Questions, plans and documentation now use what each file is for. Files Boudica changes are read again by themselves; after changing files yourself, press Read project again.');
+            this._setMessage(bubble, parts.join('\n'), false, result.failed.length ? 'warning' : 'success');
+        }
+
+        /** Files Boudica just saved: read again in the background when the project has an index. */
+        _reindexInBackground(paths) {
+            const root = AppState.getProjectRoot();
+            const dav = this.davClient;
+            this._indexChain = this._indexChain.catch(() => {}).then(async () => {
+                if (AppState.getProjectRoot() !== root) return;
+                const index = await ProjectIndex.load(dav);
+                if (!Object.keys(index.files).length) return;   // never read: nothing to keep up to date
+                const files = await this._projectFiles();
+                const result = await ProjectIndex.update(dav, files, { sessionKey: `${this._sessionKey()}:index`, only: paths });
+                if (AppState.getProjectRoot() === root) this._indexCache = { root, index: result.index };
+            }).catch(() => {});
+        }
+
+        /** Under an answer in a larger project that hasn't been read yet. */
+        _offerIndex(bubble, files) {
+            const count = files.filter(ProjectIndex.indexable).length;
+            if (count <= INDEX_HINT_MIN_FILES) return;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'bc-chat__retry-btn bc-chat__instead-btn';
+            button.textContent = `Read the project (${count} files)`;
+            button.title = 'Boudica reads each file once and notes what it is for, so answers can draw on the whole project, not only the files shown';
+            button.addEventListener('click', () => { button.remove(); this._startIndex(); });
+            bubble.appendChild(document.createElement('br'));
+            bubble.appendChild(button);
+        }
+
         /** Refuses to run project/file commands against the raw home directory — see the setProjectRoot persistence note in state.js. */
         _requireProject() {
             if (AppState.getProjectRoot()) return true;
@@ -1091,6 +1471,8 @@
                 `/create <path> <description>, /edit <description> (edits the open file), ` +
                 `/restore <path> [N] (undo an AI edit), /status, ` +
                 `/memory (your rules and outstanding items for this project), /save (save where you got to for next time), ` +
+                `/index (read the project: what each file is for), /plan <task> (plan work across several files, check it, then do it), ` +
+                `/docs [what] (write documentation for the project), ` +
                 `/remember <rule>, /fact <fact>, ` +
                 `/boudica-key <key>. Or just type: questions are answered in the chat, and changes or new files ` +
                 `are shown for you to check and Apply before anything is saved.`
@@ -1233,7 +1615,17 @@
             lines.push(switched
                 ? 'Open a file and ask about it, or ask for a change. Every change is shown to you before it is saved.'
                 : 'It wasn\'t opened because files here have unsaved changes; pick it from the project list when ready.');
-            this._appendMessage('bot', lines.join('\n'), false, result.failedCount ? 'warning' : 'success');
+            const msg = this._appendMessage('bot', lines.join('\n'), false, result.failedCount ? 'warning' : 'success');
+            if (switched) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'bc-chat__retry-btn bc-chat__instead-btn';
+                button.textContent = 'Read the project now';
+                button.title = 'Boudica reads each file once and notes what it is for, so it can answer about, plan in and document the whole project';
+                button.addEventListener('click', () => { button.remove(); this._startIndex(); });
+                msg.appendChild(document.createElement('br'));
+                msg.appendChild(button);
+            }
         }
 
         async _showLastTime() {
