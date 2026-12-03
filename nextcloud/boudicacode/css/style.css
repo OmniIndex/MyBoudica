@@ -1395,3 +1395,11 @@ html, body {
 }
 .bc-review__diff { flex: 1 1 auto; min-height: 0; }
 .bc-editor-tab--review .bc-editor-tab__label { font-style: italic; }
+
+/* ─── Import a project (0.8.0) ─── */
+.bc-import [hidden] { display: none !important; }
+.bc-import__modes { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.bc-import__modes label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.bc-import input[type='file'] { width: 100%; }
+.bc-import__hint { font-size: 12px; color: var(--color-text-maxcontrast); margin: 4px 0 8px; }
+.bc-projectbar__item-path { color: var(--color-text-maxcontrast); font-weight: normal; }

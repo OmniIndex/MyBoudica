@@ -7,7 +7,9 @@
 // Boudica respectively — see js/src/chat/boudicaApi.js's docblock for
 // why there's no PHP proxy for the AI calls. This app's PHP side is
 // deliberately thin: mount the UI, serve vendored assets, zip
-// downloads, and run the compile-check toolchain.
+// downloads, import a .zip / open a folder as a project (server side,
+// so a zip is unpacked once with size limits), and run the compile-check
+// toolchain.
 
 return [
     'routes' => [
@@ -23,6 +25,9 @@ return [
             'url' => '/download-zip',
             'verb' => 'GET',
         ],
+        ['name' => 'projectImport#projects', 'url' => '/projects', 'verb' => 'GET'],
+        ['name' => 'projectImport#importZip', 'url' => '/import-zip', 'verb' => 'POST'],
+        ['name' => 'projectImport#openFolder', 'url' => '/open-folder', 'verb' => 'POST'],
         [
             'name' => 'compile#check',
             'url' => '/compile-check',

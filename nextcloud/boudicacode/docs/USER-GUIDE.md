@@ -7,6 +7,16 @@ working directly on your Nextcloud files.
 
 ---
 
+## What's New (0.8.0)
+
+**Bring in code you already have.** The new **⇣ Import** button in the
+editor toolbar takes a `.zip` from your computer, a `.zip` already in
+your Nextcloud files, or a folder already in your files, and makes it a
+project. Boudica Code works out the language, opens the README if there
+is one, and tells you in the chat what came in and what was left out.
+Projects inside other folders now show up in the project list too.
+See [Importing existing code](#importing-existing-code).
+
 ## What's New (0.7.0)
 
 **Questions never change your files.** Boudica now works out what each
@@ -255,11 +265,45 @@ for Node/TypeScript, etc.), a `.gitignore`, a `README.md`, and a small
 `.boudica_project.json` marker file Boudica Code uses to remember the
 project's name and stack later.
 
+### Importing existing code
+
+The **⇣ Import** button in the editor toolbar offers three ways in:
+
+- **A .zip from this computer** — uploaded and unpacked into a new
+  project folder. Give it a name (taken from the file name to start
+  with) and, if you like, a location.
+- **A .zip in your files** — the same, for a `.zip` already in your
+  Nextcloud storage.
+- **A folder in your files** — the folder becomes a project where it
+  is. Nothing in it is moved or changed; Boudica Code only adds its
+  small `.boudica_project.json` file. A folder that already is a
+  project just opens.
+
+When unpacking a `.zip`:
+
+- A `.zip` that holds a single folder (like `myapp-main.zip` downloaded
+  from a code host) imports that folder's contents.
+- Folders nobody edits by hand are left out: `.git`, `node_modules`,
+  `__pycache__`, virtual environments (`venv`, `.venv`) and tool caches,
+  plus files like `.DS_Store`. Symbolic links are left out too. The chat
+  says what was left out and how many files.
+- Limits: 200 MB zipped, 5,000 files, 50 MB for one file and 500 MB in
+  all once unpacked. A `.zip` over a limit is refused and nothing is
+  left behind.
+- A `.zip` whose paths would land outside its own folder is refused.
+- A few names Nextcloud never stores (for example `.htaccess`) can't be
+  imported; the chat lists any file that couldn't be written.
+- An exported Boudica Code project keeps its name and language, but as a
+  copy it starts with its own, empty project memory.
+
+Nothing from the imported code is run.
+
 ### Switching, renaming, and deleting projects
 
 Click the project name at the very top of the screen. The dropdown
 lists every project Boudica Code recognizes in your account (anything
-with that `.boudica_project.json` marker), plus **🏠 Home (no
+with that `.boudica_project.json` marker, in any folder; a project
+inside another folder shows that folder before its name), plus **🏠 Home (no
 project)** to step back out to your Nextcloud storage's real top
 level — useful if you want to browse or manage files outside any
 particular project.

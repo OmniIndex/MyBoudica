@@ -86,13 +86,14 @@
         }
 
         /**
-         * Scans the top level of the user's Nextcloud storage for folders
-         * containing .boudica_project.json. One list() call plus one
-         * exists() check per top-level entry — fine for the small number
-         * of projects a single user is likely to have; would need a
-         * cheaper approach (e.g. an index file) if that stops being true.
+         * Every folder holding a .boudica_project.json: the server finds them
+         * at any depth (GET /projects, one file-cache search — imported or
+         * opened folders often sit inside other folders). The old top-level
+         * scan (one list() plus one read per top-level folder) still runs and
+         * is merged in, so the list works even where that endpoint fails.
          */
         async refresh() {
+            const nested = this._fetchNested();
             const homeClient = new WebDavClient('');
             let entries;
             try {
@@ -117,9 +118,23 @@
                 })
             );
 
-            this.projects = checked.filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+            const byPath = new Map(checked.filter(Boolean).map((p) => [p.path, p]));
+            for (const p of await nested) if (!byPath.has(p.path)) byPath.set(p.path, p);
+            this.projects = Array.from(byPath.values()).sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
             this._renderDropdown();
             this._updateLabel();
+        }
+
+        async _fetchNested() {
+            const url = (global.OC && OC.generateUrl) ? OC.generateUrl('/apps/boudicacode/projects') : '/apps/boudicacode/projects';
+            try {
+                const res = await fetch(url, { headers: { requesttoken: (global.OC && OC.requestToken) || '' } });
+                if (!res.ok) return [];
+                const data = await res.json();
+                return Array.isArray(data.projects) ? data.projects.filter((p) => p && typeof p.path === 'string' && p.path) : [];
+            } catch (err) {
+                return [];
+            }
         }
 
         _renderDropdown() {
@@ -164,7 +179,7 @@
             if (this.projects.length === 0) {
                 const li = document.createElement('li');
                 li.className = 'bc-projectbar__empty';
-                li.textContent = 'No projects yet — use "+ New Project" or /new to create one.';
+                li.textContent = 'No projects yet — use "+ New Project", "Import" or /new.';
                 this.dropdownEl.appendChild(li);
                 return;
             }
@@ -180,7 +195,8 @@
                 if (project.path === AppState.getProjectRoot()) {
                     li.classList.add('is-current');
                 }
-                li.innerHTML = `<span class="bc-projectbar__item-name">${escapeHtml(project.name)}</span>` +
+                const where = project.path.includes('/') ? `<span class="bc-projectbar__item-path">${escapeHtml(project.path.slice(0, project.path.lastIndexOf('/')))}/</span>` : '';
+                li.innerHTML = `<span class="bc-projectbar__item-name">${where}${escapeHtml(project.name)}</span>` +
                     `<span class="bc-projectbar__item-stack">${escapeHtml(project.stack)}</span>` +
                     `<span class="bc-projectbar__item-actions">` +
                         `<button type="button" data-action="rename" title="Rename project">&#9998;</button>` +
@@ -222,25 +238,28 @@
         }
 
         /**
-         * Renames the project's actual top-level folder (this switcher only
-         * ever discovers projects at the top level of storage — see
-         * refresh()'s docblock) via WebDAV MOVE. If this is the currently
+         * Renames the project's folder where it is (same parent folder; a
+         * project can sit at any depth since 0.8.0) via WebDAV MOVE. If this is the currently
          * active project, AppState.renameProjectRoot() follows the rename
          * live — open tabs stay open, nothing is discarded, since their
          * paths are relative to the root and didn't change.
          */
         async _renameProject(project) {
-            const newName = global.prompt(`Rename project "${project.name}" (folder: ${project.path}) to:`, project.path);
-            if (!newName || newName === project.path) return;
+            const slash = project.path.lastIndexOf('/');
+            const parentDir = slash === -1 ? '' : project.path.slice(0, slash + 1);
+            const folderName = project.path.slice(slash + 1);
+            const newName = global.prompt(`Rename project "${project.name}" (folder: ${project.path}) to:`, folderName);
+            if (!newName || newName === folderName) return;
             if (newName.includes('/')) {
                 bus.emit(EVENTS.ERROR, { message: 'Project names can\'t contain "/".' });
                 return;
             }
+            const newPath = parentDir + newName;
 
             const homeClient = new WebDavClient('');
             try {
-                await homeClient.move(project.path, newName);
-                AppState.renameProjectRoot(project.path, newName);
+                await homeClient.move(project.path, newPath);
+                AppState.renameProjectRoot(project.path, newPath);
                 await this.refresh();
             } catch (err) {
                 bus.emit(EVENTS.ERROR, { message: `Could not rename project "${project.name}"`, error: err });

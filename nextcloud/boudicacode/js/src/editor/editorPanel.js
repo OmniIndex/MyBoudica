@@ -154,6 +154,7 @@
                     <div class="bc-editor-tabs" data-role="tabs"></div>
                     <div class="bc-editor-toolbar">
                         <button data-action="new-project" title="Create a new project">+ New Project</button>
+                        <button data-action="import-project" title="Bring in existing code: a .zip, or a folder in your files">&#8615; Import</button>
                         <button data-action="save" title="Save the current file (Ctrl/Cmd+S)">&#128190; Save</button>
                         <button data-action="compile-check" title="Syntax/compile check the current file">&#9654; Check</button>
                     </div>
@@ -207,6 +208,8 @@
                 .addEventListener('click', () => this._runCompileCheck());
             this.mountEl.querySelector('[data-action="new-project"]')
                 .addEventListener('click', () => BoudicaCode.NewProjectDialog.open());
+            this.mountEl.querySelector('[data-action="import-project"]')
+                .addEventListener('click', () => BoudicaCode.ImportProjectDialog.open());
             this.saveBtn.addEventListener('click', () => this.saveCurrentFile());
             this._updateSaveButton();
         }

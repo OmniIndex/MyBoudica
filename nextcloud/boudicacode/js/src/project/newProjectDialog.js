@@ -9,8 +9,8 @@
  * projectCreator.js (the same code chatPanel.js's "/new" command
  * uses), then switches the workspace into the new project.
  *
- * Classic script — depends on ProjectScaffolder (for the stack list)
- * and ProjectCreator; load after both, before editorPanel.js (which
+ * Classic script — depends on ProjectScaffolder (for the stack list),
+ * ProjectCreator and PathPicker; load after both, before editorPanel.js (which
  * opens this from its toolbar).
  */
 (function (global) {
@@ -104,70 +104,16 @@
             this.nameEl.focus();
         }
 
-        /** Uses Nextcloud's own folder picker when present so this doesn't need a hand-rolled tree browser. */
-        _chooseFolder() {
-            if (!(global.OC && OC.dialogs && OC.dialogs.filepicker)) {
+        /** Nextcloud's own folder picker (pathPicker.js) rather than a hand-rolled tree. */
+        async _chooseFolder() {
+            if (!BoudicaCode.PathPicker.available()) {
                 this._showError('Folder picker unavailable in this Nextcloud version — creating at the top level.');
                 return;
             }
-
-            // Nextcloud's native filepicker is a separate dialog system with
-            // its own stacking context. Depending on the Nextcloud version's
-            // own z-index, it can render BEHIND this modal's overlay, which
-            // then swallows clicks meant for the picker (this modal's own
-            // "click outside closes" handler sees them instead) -- the
-            // picker looks open but nothing in it is clickable. Rather than
-            // trying to out-z-index a dialog system this app doesn't
-            // control, hide this modal for the picker's lifetime and bring
-            // it back once the picker's own DOM is gone -- covers both
-            // "a folder was picked" and "cancelled", since the picker's
-            // callback isn't reliably invoked on cancel across versions.
-            const restore = this._hideWhilePicking();
-
-            OC.dialogs.filepicker(
-                'Choose a location for the new project',
-                (path) => {
-                    restore();
-                    this.destination = (path || '').replace(/^\/+/, '');
-                    this.destLabelEl.textContent = this.destination ? `/${this.destination}` : '/ (top level)';
-                },
-                false, // multiselect
-                undefined, // mimeTypeFilter — folders only, no filter needed
-                true, // modal
-                OC.dialogs.FILEPICKER_TYPE_CHOOSE
-            );
-        }
-
-        /**
-         * Hides this modal and returns a `restore` function that brings it
-         * back. Also watches the DOM so `restore` fires on its own once
-         * Nextcloud's filepicker dialog is gone, in case its callback never
-         * runs (e.g. the person hits Cancel). Safe to call `restore`
-         * multiple times/from multiple triggers.
-         */
-        _hideWhilePicking() {
-            if (this.el) this.el.style.visibility = 'hidden';
-
-            let restored = false;
-            const restore = () => {
-                if (restored) return;
-                restored = true;
-                if (this.el) this.el.style.visibility = '';
-                observer.disconnect();
-                clearTimeout(safetyTimer);
-            };
-
-            const observer = new MutationObserver(() => {
-                if (!document.querySelector('.oc-dialog, .oc-dialog-container')) {
-                    restore();
-                }
-            });
-            observer.observe(document.body, { childList: true, subtree: true });
-            // In case some Nextcloud version's picker markup doesn't match
-            // the selector above -- never leave this modal hidden forever.
-            const safetyTimer = setTimeout(restore, 60000);
-
-            return restore;
+            const path = await BoudicaCode.PathPicker.pick({ title: 'Choose a location for the new project', folder: true, hide: this.el });
+            if (path === null || !this.el) return;
+            this.destination = path;
+            this.destLabelEl.textContent = this.destination ? `/${this.destination}` : '/ (top level)';
         }
 
         _showError(message) {

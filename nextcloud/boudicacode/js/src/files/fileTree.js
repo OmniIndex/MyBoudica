@@ -241,8 +241,13 @@
             }
 
             const dir = relativeDir !== undefined ? relativeDir : this.currentDir;
+            // Only the latest listing is drawn: a project switch right after
+            // a "new"/import refresh of the old project used to lose to it
+            // when the old listing came back last.
+            const seq = (this._refreshSeq = (this._refreshSeq || 0) + 1);
             try {
                 const entries = await this.davClient.list(dir);
+                if (seq !== this._refreshSeq) return;
                 this.currentDir = dir;
                 this._renderBreadcrumb();
                 this._renderEntries(entries);

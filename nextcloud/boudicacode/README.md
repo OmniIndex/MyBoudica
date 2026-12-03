@@ -488,3 +488,30 @@ Step 1 of the 2026-12-03 "more intuitive" plan (step 0 was project memory).
   when the proposal is applied, discarded or replaced, or the project
   changes; `setReviewNote()` shows "changed since" / save errors there.
 
+## Import a project (0.8.0)
+
+`lib/Controller/ProjectImportController.php` (read its header) and
+`js/src/project/importProjectDialog.js`, plus `pathPicker.js` (Nextcloud's
+file picker as a promise; the New project dialog uses it too).
+
+- `POST /import-zip` (`zip` upload, or `source` = a .zip in the person's
+  files; `name`, `parent`): unpacked server side through the Files API.
+  Refuses the whole zip on a path outside its folder (`..`, absolute,
+  drive letter) or unreadable names; skips symlinks and
+  `.git`/`node_modules`/`__pycache__`/venvs/caches; caps 200 MB zipped,
+  5,000 files, 50 MB a file and 500 MB unpacked (counted while reading,
+  not from the declared sizes); over a cap the new folder is removed. A
+  single top folder is stripped. Writes `.boudica_project.json` with the
+  detected stack and a new `project_id` (a copy gets its own memory).
+- `POST /open-folder` (`path`): only writes/completes
+  `.boudica_project.json` (name, stack, `project_id`).
+- `GET /projects`: every `.boudica_project.json` at any depth (one
+  file-cache search); the switcher merges it with its old top-level scan.
+  Rename keeps a nested project in its parent folder.
+- Stack: root (or one folder down) marker file first (CMakeLists.txt,
+  pom.xml/build.gradle, tsconfig.json, package.json, pyproject.toml/
+  setup.py/requirements.txt), else the most common code extension.
+- `fileTree.refresh()` now draws only its latest listing (a project
+  switch right after a "new"/import refresh used to lose to the old
+  project's listing).
+

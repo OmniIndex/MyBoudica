@@ -1192,6 +1192,36 @@
          * itself. Shown once per project per page load, replaced when the
          * project changes or the memory panel closes.
          */
+        /**
+         * After an import (importProjectDialog.js): what came in, what was
+         * left out and why, and what to do next. Plain text, kept in the
+         * session transcript.
+         */
+        showImportSummary(result, { mode, switched }) {
+            if (!this.logEl) return;
+            const n = (count) => Number(count || 0).toLocaleString();
+            const stackName = { cpp: 'C/C++', python: 'Python', nodejs: 'Node.js', typescript: 'TypeScript', java: 'Java', bash: 'Bash', batch: 'Windows batch' }[result.stack] || null;
+            const lines = [];
+            if (mode === 'folder') {
+                lines.push(result.alreadyProject
+                    ? `${result.projectRoot} was already a project; opened it.`
+                    : `Opened ${result.projectRoot} as a project (${n(result.files)}${result.filesCapped ? '+' : ''} files). Nothing in it was changed; Boudica Code added .boudica_project.json.`);
+            } else {
+                const where = result.projectRoot === result.name ? '' : ` into ${result.projectRoot}`;
+                lines.push(`Imported ${result.name}${where}: ${n(result.files)} file${result.files === 1 ? '' : 's'}.` +
+                    (result.stripped ? ` (The .zip held one folder, ${result.stripped}; its contents are the project.)` : ''));
+                const skipped = Object.entries(result.skipped || {});
+                if (skipped.length) lines.push(`Left out: ${skipped.map(([name, count]) => `${name} (${n(count)} file${count === 1 ? '' : 's'})`).join(', ')}.`);
+                if (result.links) lines.push(`Left out ${n(result.links)} symbolic link${result.links === 1 ? '' : 's'}.`);
+                if (result.failedCount) lines.push(`Couldn't write ${n(result.failedCount)} file${result.failedCount === 1 ? '' : 's'} (names this server doesn't allow, or a quota): ${(result.failed || []).join(', ')}${result.failedCount > (result.failed || []).length ? ', …' : ''}.`);
+            }
+            lines.push(stackName ? `Looks like a ${stackName} project.` : 'Couldn\'t tell the language from the files; Boudica Code will go by each file\'s extension.');
+            lines.push(switched
+                ? 'Open a file and ask about it, or ask for a change. Every change is shown to you before it is saved.'
+                : 'It wasn\'t opened because files here have unsaved changes; pick it from the project list when ready.');
+            this._appendMessage('bot', lines.join('\n'), false, result.failedCount ? 'warning' : 'success');
+        }
+
         async _showLastTime() {
             const root = AppState.getProjectRoot();
             if (this._lastTimeEl) {
