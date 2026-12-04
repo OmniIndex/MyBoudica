@@ -86,7 +86,7 @@
          * @param {Array<{path: string, before: string|null, after: string}>} opts.files - before null = new file
          * @param {(card: ProposalCard) => void} opts.onApply
          * @param {(card: ProposalCard) => void} opts.onDiscard
-         * @param {(card: ProposalCard, request: string) => void} opts.onRefine
+         * @param {(card: ProposalCard, request: string) => void} [opts.onRefine] - none = no "Ask for changes"
          * @param {(card: ProposalCard) => void} [opts.onReview] - "Review in editor"
          * @param {(card: ProposalCard) => void} [opts.onFinish] - applied, discarded or replaced
          */
@@ -120,7 +120,9 @@
             this.noteEl = el('div', { class: 'bc-proposal__note', hidden: true });
             this.applyBtn = el('button', { type: 'button', class: 'bc-proposal__apply', onclick: () => this.opts.onApply(this) }, 'Apply');
             this.discardBtn = el('button', { type: 'button', onclick: () => this.opts.onDiscard(this) }, 'Discard');
-            this.refineBtn = el('button', { type: 'button', onclick: () => this._toggleRefine(true) }, 'Ask for changes');
+            this.refineBtn = this.opts.onRefine
+                ? el('button', { type: 'button', onclick: () => this._toggleRefine(true) }, 'Ask for changes')
+                : null;
             this.reviewBtn = this.opts.onReview
                 ? el('button', { type: 'button', onclick: () => this.opts.onReview(this) }, 'Review in editor')
                 : null;

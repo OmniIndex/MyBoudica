@@ -47,7 +47,10 @@ html, body {
 }
 
 #boudica-code-root {
-    height: calc(100vh - 50px); /* account for Nextcloud top bar; adjust as needed */
+    /* Fill #app-content: newer Nextcloud puts a margin and rounded corners
+       round it, so calc(100vh - 50px) ran 8px past its bottom and the last
+       pixels (status bar, terminal's last line) were cut off (12-04). */
+    height: 100%;
     display: flex !important;
     flex-direction: column !important;
 }
@@ -1517,8 +1520,14 @@ html, body {
 .bc-terminal__screen {
     flex: 1 1 auto;
     min-height: 0;
-    padding: 4px 0 0 6px;
     overflow: hidden;
+}
+
+/* Padding on .xterm, not on the screen: the fit add-on takes the screen's
+   whole height but subtracts the terminal element's own padding, so padding
+   on the screen made the last row hang below the panel. */
+.bc-terminal__screen .xterm {
+    padding: 4px 0 0 6px;
 }
 
 .bc-editor-toolbar button.is-active {

@@ -950,7 +950,7 @@
          * in the editor (editorPanel.js openReview); several files open
          * there from the card's "Review in editor".
          */
-        _showProposal(bubble, { title, instruction, files, note = '' }) {
+        _showProposal(bubble, { title, instruction, files, note = '', refine = true }) {
             const root = AppState.getProjectRoot();
             const card = new ProposalCard({
                 title,
@@ -960,7 +960,7 @@
                 onFinish: (c) => BoudicaCode.editorPanel && BoudicaCode.editorPanel.closeReviews(c.id),
                 onApply: (c) => this._applyProposal(c, root, false),
                 onDiscard: (c) => c.finish('discarded', 'Discarded. Nothing was saved.'),
-                onRefine: (c, request) => {
+                onRefine: !refine ? null : (c, request) => {
                     if (this._activeController) {
                         c.showNote('Boudica is busy with another request. Wait for it (or press Stop), then ask again.', 'warning');
                         return;
@@ -974,6 +974,49 @@
             this.logEl.scrollTop = this.logEl.scrollHeight;
             if (files.length === 1) this._reviewInEditor(card, root, false);
             return card;
+        }
+
+        /**
+         * "Copy changes back" from the test environment (terminalPanel.js,
+         * runner /files_out, 2026-12-04): what changed in the sandbox since
+         * the project was copied in, as a normal review card. Each file is
+         * compared with the project's current version here, so a file already
+         * the same is left out (e.g. copied back before). Deleted files and
+         * files that can't come back (built programs, too large) are only
+         * listed: nothing is deleted here. Paths come from the sandbox, so
+         * each is checked again before it can reach the card.
+         * @returns {Promise<number>} files in the card (0 = nothing to copy back)
+         */
+        async showTestEnvironmentChanges(result) {
+            const bubble = this._appendMessage('bot', 'Comparing the test environment with your files…', true);
+            const safe = (p) => typeof p === 'string' && p.length > 0 && p.length < 1000 && !p.startsWith('/') &&
+                !p.split('/').some((s) => s === '' || s === '.' || s === '..') && !/[\u0000-\u001f\\]/.test(p);
+            const files = [];
+            for (const f of [...(result.changed || []), ...(result.added || [])]) {
+                if (!f || !safe(f.path) || typeof f.content !== 'string') continue;
+                const before = await this._currentContent(f.path);
+                if (before === f.content) continue;
+                files.push({ path: f.path, before, after: f.content });
+            }
+            const list = (items, max = 8) => items.slice(0, max).join(', ') + (items.length > max ? ` and ${items.length - max} more` : '');
+            const notes = [];
+            const deleted = (result.deleted || []).filter(safe);
+            if (deleted.length) notes.push(`Deleted in the test environment, not deleted here (delete them yourself if you meant to): ${list(deleted)}.`);
+            const skipped = (result.skipped || []).filter((s) => s && safe(s.path)).map((s) => `${s.path} (${s.reason})`);
+            const skippedMore = (result.skipped_more || 0) + Math.max(0, skipped.length - 8);
+            if (skipped.length) notes.push(`Not copied back: ${skipped.slice(0, 8).join(', ')}${skippedMore ? ` and ${skippedMore} more` : ''}.`);
+            if (!files.length) {
+                this._setMessage(bubble, `No changes to copy back: your files already match the test environment.${notes.length ? ' ' + notes.join(' ') : ''}`, false, 'neutral');
+                return 0;
+            }
+            this._showProposal(bubble, {
+                title: files.length === 1 ? `Change from the test environment: ${files[0].path}` : `Changes from the test environment (${files.length} files)`,
+                instruction: 'Made in the terminal. Nothing is saved until you apply it.',
+                files,
+                note: notes.join(' '),
+                refine: false,
+            });
+            return files.length;
         }
 
         /** Opens each file of the card as a review tab in the editor; `all` = every file, else just the first. */

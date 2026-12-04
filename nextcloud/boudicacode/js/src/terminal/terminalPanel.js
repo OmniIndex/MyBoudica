@@ -19,6 +19,13 @@
  *   sandbox after ~2 min without one, so a closed tab frees its slot).
  *   No terminal activity for 15 min closes it; a minute before, a bar offers
  *   "Keep it" (POST /runner/status {keep: true}).
+ *   Copy changes back -> POST /runner/files_out: what changed in ~/project
+ *   since the copy in, shown as a review card in the chat (chatPanel
+ *   showTestEnvironmentChanges); nothing is saved until Apply.
+ *   Saved here -> sent in: while a sandbox holds the copied project, every
+ *   file saved in the editor or written by an applied review card is sent
+ *   to ~/project too (POST /runner/files_in, a small tar), replacing the
+ *   sandbox's copy of that file. Deletes and renames are not sent.
  *   Close button or switching project -> POST /runner/close.
  *
  * Who the sandbox belongs to is decided on the server (the verified user);
@@ -44,6 +51,48 @@
         url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
         url.search = `?ticket=${encodeURIComponent(ticket)}`;
         return url.toString();
+    }
+
+    /**
+     * A plain (ustar) tar of a few text files: [{path, content}] -> Uint8Array.
+     * Paths over the ustar limits are left out (returned in `skipped`).
+     */
+    function tarOf(files) {
+        const enc = new TextEncoder();
+        const blocks = [];
+        const skipped = [];
+        const field = (h, off, len, str) => { h.set(enc.encode(str).subarray(0, len), off); };
+        const octal = (n, len) => n.toString(8).padStart(len - 1, '0') + '\0';
+        for (const f of files) {
+            const name = enc.encode(f.path);
+            let prefix = '', short = f.path;
+            if (name.length > 100) {
+                const cut = f.path.lastIndexOf('/', 155);
+                if (cut <= 0 || enc.encode(f.path.slice(cut + 1)).length > 100 || enc.encode(f.path.slice(0, cut)).length > 155) {
+                    skipped.push(f.path);
+                    continue;
+                }
+                prefix = f.path.slice(0, cut);
+                short = f.path.slice(cut + 1);
+            }
+            const data = enc.encode(f.content);
+            const h = new Uint8Array(512);
+            field(h, 0, 100, short);
+            field(h, 100, 8, octal(0o644, 8));
+            field(h, 108, 8, octal(1000, 8));
+            field(h, 116, 8, octal(1000, 8));
+            field(h, 124, 12, octal(data.length, 12));
+            field(h, 136, 12, octal(Math.floor(Date.now() / 1000), 12));
+            field(h, 148, 8, '        ');
+            h[156] = 48;                                   // '0' regular file
+            field(h, 257, 8, 'ustar\u000000');
+            field(h, 345, 155, prefix);
+            const sum = h.reduce((a, b) => a + b, 0);
+            field(h, 148, 8, sum.toString(8).padStart(6, '0') + '\0 ');
+            blocks.push(h, data, new Uint8Array((512 - (data.length % 512)) % 512));
+        }
+        blocks.push(new Uint8Array(1024));
+        return { bytes: new Blob(blocks), skipped };
     }
 
     /** Blob -> base64 (no data: prefix), without building a huge string by hand. */
@@ -82,6 +131,7 @@
                     <span class="bc-terminal__title">Test environment</span>
                     <span class="bc-terminal__status" data-role="status"></span>
                     <span class="bc-terminal__spacer"></span>
+                    <button type="button" data-action="copy-back" hidden title="Review what you changed here, then save it to your project">Copy changes back</button>
                     <button type="button" data-action="reconnect" hidden>New shell</button>
                     <button type="button" data-action="close" title="Delete this test environment and everything in it">Close</button>
                 </div>
@@ -101,16 +151,26 @@
             this.retryBtn = this.mountEl.querySelector('[data-action="retry"]');
             this.reconnectBtn = this.mountEl.querySelector('[data-action="reconnect"]');
             this.copyBtn = this.mountEl.querySelector('[data-action="copy"]');
+            this.copyBackBtn = this.mountEl.querySelector('[data-action="copy-back"]');
 
             this.mountEl.querySelector('[data-action="close"]').addEventListener('click', () => this.close());
             this.keepBtn.addEventListener('click', () => this._keep());
             this.retryBtn.addEventListener('click', () => this.open());
             this.reconnectBtn.addEventListener('click', () => this._connect());
             this.copyBtn.addEventListener('click', () => this._copyIn());
+            this.copyBackBtn.addEventListener('click', () => this._copyBack());
             this._wireResize(this.mountEl.querySelector('[data-role="resize"]'));
 
             const stored = parseInt(localStorage.getItem(HEIGHT_KEY) || '', 10);
             if (stored >= MIN_HEIGHT) this.mountEl.style.height = `${stored}px`;
+
+            // Saved here -> sent into the sandbox (see the header).
+            this.pendingSync = new Set();
+            bus.on(EVENTS.FILE_SAVED, (e) => this._queueSync(e.detail && e.detail.path));
+            bus.on(EVENTS.CHAT_COMMAND_EXECUTED, (e) => {
+                const d = e.detail || {};
+                if ((d.command === 'edit' || d.command === 'create') && d.result) this._queueSync(d.result.path);
+            });
 
             // A test environment belongs to one project: switching closes it.
             bus.on(EVENTS.PROJECT_SELECTED, () => {
@@ -207,6 +267,7 @@
                     this._schedule(WAIT_POLL_MS);
                     break;
                 case 'ready':
+                    this.copied = status.copied === true;
                     this._status('running');
                     if (prev === 'ready' && !this.ws && !this.connecting && !this.copying) {
                         // The shell ended but the sandbox is still there: "New shell"
@@ -317,6 +378,8 @@
                 if (project !== this.project) return;
                 await BoudicaApi.postJson('/runner/files_in', { project, tar, gzip: true });
                 if (project !== this.project) return;
+                this.copied = true;
+                this._status('running');
                 const left = skipped ? ` (${skipped} left out: .git, node_modules, backups and the like)` : '';
                 this._notice(`Copied ${files} file${files === 1 ? '' : 's'} into ~/project${left}. Changes you make here are not saved to your files.`, 'copy');
                 setTimeout(() => {
@@ -329,6 +392,72 @@
                 }
             } finally {
                 this.copying = false;
+            }
+        }
+
+        _queueSync(path) {
+            if (!path || this.state !== 'ready' || !this.copied || !this.project) return;
+            this.pendingSync.add(path);
+            clearTimeout(this.syncTimer);
+            this.syncTimer = setTimeout(() => this._sync(), 500);
+        }
+
+        /** Sends the queued files (their saved content) into ~/project. */
+        async _sync() {
+            const project = this.project;
+            if (this.copying || this.syncing) {           // after the copy in / the previous send
+                this.syncTimer = setTimeout(() => this._sync(), 1000);
+                return;
+            }
+            const paths = [...this.pendingSync];
+            this.pendingSync.clear();
+            if (!paths.length || !project || this.state !== 'ready') return;
+            this.syncing = true;
+            try {
+                const files = [];
+                for (const path of paths) {
+                    let content = AppState.getOpenFilePaths().includes(path) ? AppState.getOpenFileContent(path) : null;
+                    if (content === null || content === undefined) {
+                        try { content = await this.davClient.readFile(path); } catch (err) { content = null; }
+                    }
+                    if (typeof content === 'string') files.push({ path, content });
+                }
+                const { bytes, skipped } = tarOf(files);
+                const sent = files.filter((f) => !skipped.includes(f.path)).map((f) => f.path);
+                if (!sent.length || project !== this.project) return;
+                await BoudicaApi.postJson('/runner/files_in', { project, tar: await blobToBase64(bytes), gzip: false });
+                if (project !== this.project) return;
+                const names = sent.length === 1 ? sent[0] : `${sent.length} files`;
+                this._notice(`Saved ${names} into the test environment too.`, 'sync');
+                clearTimeout(this.syncNoticeTimer);
+                this.syncNoticeTimer = setTimeout(() => {
+                    if (this.noticeEl.dataset.kind === 'sync') this._notice('');
+                }, 4000);
+            } catch (err) {
+                if (project === this.project) this._notice(`Saved in your files, but not in the test environment: ${err.message}`, 'sync');
+            } finally {
+                this.syncing = false;
+            }
+        }
+
+        /** What changed in the sandbox -> a review card in the chat (nothing saved here). */
+        async _copyBack() {
+            const project = this.project;
+            const chat = BoudicaCode.chatPanel;
+            if (!project || !chat || this.copyBackBtn.disabled) return;
+            this.copyBackBtn.disabled = true;
+            const label = this.copyBackBtn.textContent;
+            this.copyBackBtn.textContent = 'Reading changes…';
+            try {
+                const result = await BoudicaApi.postJson('/runner/files_out', { project });
+                if (project !== this.project) return;
+                const n = await chat.showTestEnvironmentChanges(result);
+                this._notice(n ? `${n === 1 ? '1 changed file is' : `${n} changed files are`} in the chat for review. Nothing is saved until you apply.` : 'No changes to copy back (see the chat).', 'copy');
+            } catch (err) {
+                this._notice(`Couldn't read the changes: ${err.message}`, 'copy');
+            } finally {
+                this.copyBackBtn.disabled = false;
+                this.copyBackBtn.textContent = label;
             }
         }
 
@@ -434,6 +563,7 @@
         _status(text) {
             this.statusEl.textContent = text;
             if (this.button) this.button.classList.toggle('is-active', this.state === 'ready');
+            this.copyBackBtn.hidden = !(this.state === 'ready' && this.copied);
         }
 
         _notice(text, kind = '') {

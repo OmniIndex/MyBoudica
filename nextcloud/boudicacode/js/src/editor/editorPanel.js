@@ -101,8 +101,19 @@
             bus.on(EVENTS.FILE_EXTERNALLY_UPDATED, this._onFileExternallyUpdated);
             bus.on(EVENTS.FILE_SAVED, this._onDirtyOrSaved);
             bus.on(EVENTS.FILE_RENAMED, this._onFileRenamed);
-            // A proposal belongs to the project it was made in.
-            bus.on(EVENTS.PROJECT_SELECTED, () => this.closeReviews(null));
+            // A proposal belongs to the project it was made in; so do open
+            // files (AppState already forgot them, after asking about unsaved
+            // ones). Models are keyed by path relative to the project, so a
+            // kept model would show the OLD project's README.md when the new
+            // project's README.md is opened (12-04).
+            bus.on(EVENTS.PROJECT_SELECTED, () => {
+                this.closeReviews(null);
+                if (this.editor) this.editor.setModel(null);
+                for (const model of this.models.values()) model.dispose();
+                this.models.clear();
+                this._renderTabs();
+                this._syncVisibleContent();
+            });
         }
 
         async init() {
