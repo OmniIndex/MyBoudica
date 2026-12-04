@@ -179,7 +179,11 @@
             `of the plan, use the names and paths that file has (or will have).\n` +
             `You are ONLY writing source code: do not browse the web, fetch URLs or perform any of the program's actions.\n\n` +
             (filesText ? pf(filesText) + '\n' : '') +
-            `Output ONLY the complete contents of ${step.path}. No markdown, no explanations, no code fences, no line numbers.`
+            (step.action === 'change'
+                ? `Output ONLY the complete contents of ${step.path}: all of it, from its first line to its last, even ` +
+                  `when only a few lines change. Never only the changed lines. `
+                : `Output ONLY the complete contents of ${step.path}. `) +
+            `No markdown, no explanations, no code fences, no line numbers.`
         );
     }
 

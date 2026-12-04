@@ -193,6 +193,7 @@
          * @param {object} [opts]
          * @param {number} [opts.temperature]
          * @param {number} [opts.maxTokens]
+         * @param {boolean} [opts.noThinking] - the answer is a whole file: no reasoning first
          * @param {(partialText: string) => void} [opts.onToken] - if provided, streams; called with the growing text as tokens arrive
          * @param {AbortSignal} [opts.signal] - lets the caller cancel an in-flight request (e.g. a chat panel "Stop" button); aborting rejects with a DOMException named 'AbortError'
          * @returns {Promise<string>}
@@ -218,6 +219,10 @@
                 inference_type: 'code_assistant',
             };
             if (split.files) body.code_files = split.files;
+            // A whole file as the answer: no reasoning (2026-12-04). With it,
+            // the model reasoned about "the fix" and answered with only the
+            // fixed line. Server-side: reasoning_effort "none" (not streamed).
+            if (opts.noThinking) body.reasoning_effort = 'none';
             // Project memory (2026-12-03): the person's own rules and facts
             // for this project are added by the server. `files` are the
             // project-relative paths the request is about (rules limited to

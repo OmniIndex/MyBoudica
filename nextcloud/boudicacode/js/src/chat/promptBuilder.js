@@ -208,13 +208,25 @@
         const selectionClause = opts.selection
             ? `The person selected lines ${opts.selection.startLine}-${opts.selection.endLine}: the change is about those lines, unless the request says otherwise.\n`
             : '';
-        const terminalClause = opts.terminal
-            ? `The person attached terminal output from running the project (shown after the file): make the change ` +
-              `that fixes what it shows in this file, and change nothing else.\n`
-            : '';
+        // Fix this (12-04, user's wording): name the file and the lines the
+        // output points to in it ("src/main.cpp:11:55" -> line 11), then ask
+        // for the whole file back.
+        let terminalClause = '';
+        if (opts.terminal) {
+            const esc = filepath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const lines = [...new Set([...opts.terminal.matchAll(new RegExp(`(?:^|[\\s/])${esc}:(\\d+)`, 'g'))].map((m) => Number(m[1])))]
+                .sort((x, y) => x - y).slice(0, 10);
+            terminalClause =
+                `The terminal output shown after the file is an error from building or running the project, and it is ` +
+                `about this file, ${filepath}` +
+                (lines.length ? ` (it points to line${lines.length > 1 ? 's' : ''} ${lines.join(', ')})` : '') +
+                `. Look at the error, find where it is in ${filepath}, and make the change that fixes it; change ` +
+                `nothing else. Respond with the complete updated ${filepath}, every line of it.\n`;
+        }
         const othersClause = opts.otherFiles && opts.otherFiles.length
             ? `The same request also changes ${opts.otherFiles.join(', ')} separately: change only what belongs in this file.\n`
             : '';
+        const lineCount = currentCode.replace(/\n+$/, '').split('\n').length;
         const preview = currentCode
             .split('\n')
             .map((line, i) => `${String(i + 1).padStart(3, ' ')}: ${line}`)
@@ -231,8 +243,9 @@
             `that itself when someone runs it later; your job is only to write the code that will do it.\n` +
             `Current file (line numbers shown for reference only, do not include them in your output):\n` +
             `${filesPart(preview + terminalBlock(opts.terminal))}\n\n` +
-            `Output ONLY the complete, updated file contents. No markdown, no explanations, no code fences, ` +
-            `no line numbers.`
+            `Output ONLY the complete, updated file: all of it, from its first line to its last (it has ` +
+            `${lineCount} lines now), with the change made, even when only one line changes. Never only the ` +
+            `changed lines. No markdown, no explanations, no code fences, no line numbers.`
         );
     }
 

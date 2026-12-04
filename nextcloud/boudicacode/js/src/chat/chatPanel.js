@@ -946,7 +946,7 @@
                                 otherFiles: paths.filter((p) => p !== path),
                                 terminal: terminal || undefined,
                             }),
-                            { temperature: 0.2, maxTokens: 8192, signal: this._activeController?.signal,
+                            { temperature: 0.2, maxTokens: 8192, noThinking: true, signal: this._activeController?.signal,
                               project: await this._projectContext(paths, originalText) }
                         );
                         code = PromptBuilder.cleanCodeResponse(raw);
@@ -1210,7 +1210,7 @@
                     const raw = await BoudicaApi.send(
                         this._sessionKey(),
                         PromptBuilder.buildEditPrompt(f.path, f.after, request, stack, { otherFiles: paths.filter((p) => p !== f.path) }),
-                        { temperature: 0.2, maxTokens: 8192, signal: this._activeController?.signal,
+                        { temperature: 0.2, maxTokens: 8192, noThinking: true, signal: this._activeController?.signal,
                           project: await this._projectContext(paths, request) }
                     );
                     const code = PromptBuilder.cleanCodeResponse(raw);
@@ -1302,7 +1302,7 @@
                     const raw = await BoudicaApi.send(
                         this._sessionKey(),
                         Planner.buildStepPrompt({ stack, request, step: { action: row.action, path: row.path, what: row.what }, steps: all, written, current }),
-                        { temperature: 0.2, maxTokens: 8192, signal: this._activeController?.signal,
+                        { temperature: 0.2, maxTokens: 8192, noThinking: typeof current === 'string', signal: this._activeController?.signal,
                           project: await this._projectContext([row.path], request) }
                     );
                     const code = PromptBuilder.cleanCodeResponse(raw);
