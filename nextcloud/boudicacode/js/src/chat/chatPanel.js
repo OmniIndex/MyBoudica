@@ -167,6 +167,10 @@
                     </div>
                     <div class="bc-chat__log" data-role="log"></div>
                     <form class="bc-chat__form" data-role="form">
+                        <div class="bc-chat__attachment" data-role="attachment" hidden>
+                            <span data-role="attachment-label"></span>
+                            <button type="button" data-action="drop-attachment" title="Don't send the terminal output">×</button>
+                        </div>
                         <textarea data-role="input" rows="4"
                                placeholder="Ask a question, or ask for a change or a new file. You check every change before it is saved.&#10;(Enter to send, Shift+Enter for a new line)"></textarea>
                         <div class="bc-chat__form-actions">
@@ -180,6 +184,11 @@
             this.inputEl = this.mountEl.querySelector('[data-role="input"]');
             this.sendBtn = this.mountEl.querySelector('[data-role="send"]');
             this.stopBtn = this.mountEl.querySelector('[data-role="stop"]');
+            this.attachmentEl = this.mountEl.querySelector('[data-role="attachment"]');
+            this.attachment = null;   // terminal output waiting to go with the next message (Fix this)
+            this.mountEl.querySelector('[data-action="drop-attachment"]').addEventListener('click', () => this.attachTerminalOutput(null));
+            // Output from one project's terminal never goes with another project's request.
+            bus.on(EVENTS.PROJECT_SELECTED, () => this.attachTerminalOutput(null));
 
             this.stopBtn.addEventListener('click', () => this._activeController?.abort());
             this.mountEl.querySelector('[data-action="memory"]').addEventListener('click', () => this._cmdMemory());
@@ -318,12 +327,19 @@
         }
 
         async _handleSubmit(text) {
-            this._appendMessage('user', text);
+            const userBubble = this._appendMessage('user', text);
             bus.emit(EVENTS.CHAT_MESSAGE_SENT, { text });
+            // Terminal output goes with the next free-text message (a /command keeps it waiting).
+            let terminal = null;
+            if (!text.startsWith('/') && this.attachment) {
+                terminal = this.attachment.text;
+                this._showAttached(userBubble, this.attachment);
+                this.attachTerminalOutput(null);
+            }
 
             try {
                 await this._runWithLifecycle(() =>
-                    text.startsWith('/') ? this._handleCommand(text) : this._handleFreeText(text)
+                    text.startsWith('/') ? this._handleCommand(text) : this._handleFreeText(text, terminal)
                 );
             } catch (err) {
                 const { text: msg, tone } = this._describeError(err, 'Error');
@@ -417,19 +433,19 @@
          * person presses Apply. Before 2026-12-03 any message typed with a
          * file open rewrote that file, questions included.
          */
-        async _handleFreeText(text) {
+        async _handleFreeText(text, terminal = null) {
             const projectRoot = AppState.getProjectRoot();
             const bubble = this._appendMessage('bot', 'Reading your request…', true);
             if (!projectRoot) {
                 const status = await this._quickStatus();
-                return this._answerQuestion(text, { stack: 'general', status, bubble });
+                return this._answerQuestion(text, { stack: 'general', status, bubble, terminal });
             }
 
             const openFile = AppState.getCurrentFilePath();
             const selection = this._selectionIn(openFile);
             const intent = await IntentRouter.classify(
                 `${this._sessionKey()}:intent`,
-                { message: text, openFile, selection, files: await this._projectFiles() },
+                { message: text, openFile, selection, files: await this._projectFiles(), terminal },
                 this._activeController?.signal
             );
             if (AppState.getProjectRoot() !== projectRoot) {
@@ -444,13 +460,13 @@
                     return;
                 }
                 const instruction = PromptBuilder.cleanClarifiedResponse(intent.instruction, text);
-                return this._proposeEdits(intent.files, text, instruction, bubble);
+                return this._proposeEdits(intent.files, text, instruction, bubble, terminal);
             }
             if (intent.intent === 'create') {
                 return this._handleCreate(text, intent, bubble);
             }
             if (intent.intent === 'task') {
-                return this._planTask(PromptBuilder.cleanClarifiedResponse(intent.instruction, text), intent.files, text, bubble);
+                return this._planTask(PromptBuilder.cleanClarifiedResponse(intent.instruction, text), intent.files, text, bubble, null, terminal);
             }
             if (intent.intent === 'docs') {
                 return this._planDocs(PromptBuilder.cleanClarifiedResponse(intent.instruction, text), intent.files, bubble);
@@ -470,6 +486,7 @@
                 path,
                 selection: path && path === openFile ? selection : null,
                 named: intent.files.slice(1),
+                terminal,
             });
         }
 
@@ -478,7 +495,7 @@
          * about and the selected lines. With a file open, the answer offers
          * "Change <file> instead" in case the question was really a request.
          */
-        async _answerQuestion(text, { stack, status, bubble, path = null, selection = null, named = [] }) {
+        async _answerQuestion(text, { stack, status, bubble, path = null, selection = null, named = [], terminal = null }) {
             const content = path ? await this._currentContent(path) : null;
             // The whole project is in view, not only the open file: its file
             // list, and the files that say what it is (README, build files,
@@ -504,6 +521,7 @@
                 overview,
                 summaries: summaries || undefined,
                 ranked,
+                terminal: terminal || undefined,
             });
             this._setMessage(bubble, '…', true);
             try {
@@ -517,12 +535,12 @@
                 this._setMessage(bubble, reply || '(no response)', false);
                 bus.emit(EVENTS.CHAT_MESSAGE_RECEIVED, { reply });
                 const openFile = AppState.getCurrentFilePath();
-                if (openFile && AppState.getProjectRoot()) this._offerChangeInstead(bubble, openFile, text);
+                if (openFile && AppState.getProjectRoot()) this._offerChangeInstead(bubble, openFile, text, terminal);
                 if (files && !Object.keys(summaries || {}).length) this._offerIndex(bubble, files);
             } catch (err) {
                 const { text: msg, tone } = this._describeError(err, "Couldn't reach Boudica");
                 if (tone === 'error') {
-                    this._setMessageWithRetry(bubble, msg, tone, () => this._runWithLifecycle(() => this._answerQuestion(text, { stack, status, bubble, path, selection, named })));
+                    this._setMessageWithRetry(bubble, msg, tone, () => this._runWithLifecycle(() => this._answerQuestion(text, { stack, status, bubble, path, selection, named, terminal })));
                 } else {
                     this._setMessage(bubble, msg, false, tone);
                 }
@@ -533,7 +551,7 @@
         }
 
         /** A small button under an answer: the same words as a change to `file`, shown for review like any other. */
-        _offerChangeInstead(bubble, file, text) {
+        _offerChangeInstead(bubble, file, text, terminal = null) {
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'bc-chat__retry-btn bc-chat__instead-btn';
@@ -548,7 +566,7 @@
                     return;
                 }
                 const next = this._appendMessage('bot', '', true);
-                this._runWithLifecycle(() => this._proposeEdits([file], text, text, next))
+                this._runWithLifecycle(() => this._proposeEdits([file], text, text, next, terminal))
                     .catch((err) => this._setMessage(next, err.message, false, 'error'));
             });
             bubble.appendChild(button);
@@ -882,7 +900,7 @@
          * editor buffer, unsaved changes included; its selected lines are
          * named in the prompt.
          */
-        async _proposeEdits(paths, originalText, instruction, bubble) {
+        async _proposeEdits(paths, originalText, instruction, bubble, terminal = null) {
             bubble = bubble || this._appendMessage('bot', '', true);
             const openFile = AppState.getCurrentFilePath();
             const files = [];
@@ -907,6 +925,7 @@
                         PromptBuilder.buildEditPrompt(path, before, instruction, stack, {
                             selection: path === openFile ? this._selectionIn(path) : null,
                             otherFiles: paths.filter((p) => p !== path),
+                            terminal: terminal || undefined,
                         }),
                         { temperature: 0.2, maxTokens: 8192, signal: this._activeController?.signal,
                           project: await this._projectContext(paths, originalText) }
@@ -926,7 +945,7 @@
             } catch (err) {
                 const { text: msg, tone } = this._describeError(err, `Couldn't change ${paths.join(', ')}`);
                 if (tone === 'error') {
-                    this._setMessageWithRetry(bubble, msg, tone, () => this._runWithLifecycle(() => this._proposeEdits(paths, originalText, instruction, bubble)));
+                    this._setMessageWithRetry(bubble, msg, tone, () => this._runWithLifecycle(() => this._proposeEdits(paths, originalText, instruction, bubble, terminal)));
                     return;
                 }
                 this._setMessage(bubble, msg, false, tone);
@@ -974,6 +993,38 @@
             this.logEl.scrollTop = this.logEl.scrollHeight;
             if (files.length === 1) this._reviewInEditor(card, root, false);
             return card;
+        }
+
+        /**
+         * "Fix this" from the terminal (terminalPanel.js, 2026-12-04): the
+         * output waits above the message box and goes with the next message,
+         * through the normal route (intent.js: an answer, a change card or a
+         * plan), so nothing is written without a review. Boudica never types
+         * into the terminal. `null` drops it.
+         * @param {{text: string, lines: number, selected: boolean}|null} output
+         */
+        attachTerminalOutput(output) {
+            this.attachment = output && output.text ? output : null;
+            this.attachmentEl.hidden = !this.attachment;
+            if (!this.attachment) return;
+            const what = output.selected ? 'Selected terminal output' : 'Terminal output of the last command';
+            this.attachmentEl.querySelector('[data-role="attachment-label"]').textContent =
+                `${what} (${output.lines} line${output.lines === 1 ? '' : 's'}) goes with your message`;
+            if (!this.inputEl.value.trim()) this.inputEl.value = 'Fix this';
+            this.inputEl.focus();
+            this.inputEl.select();
+        }
+
+        /** Under the person's message: the output that went with it, folded. */
+        _showAttached(bubble, output) {
+            const details = document.createElement('details');
+            details.className = 'bc-chat__attached';
+            const summary = document.createElement('summary');
+            summary.textContent = `Terminal output (${output.lines} line${output.lines === 1 ? '' : 's'})`;
+            const pre = document.createElement('pre');
+            pre.textContent = output.text;
+            details.append(summary, pre);
+            bubble.appendChild(details);
         }
 
         /**
@@ -1155,7 +1206,7 @@
         }
 
         /** The plan for `request` as a plan card (Planner): nothing is written before Go, nothing saved before Apply. */
-        async _planTask(request, named, originalText, bubble, previous = null) {
+        async _planTask(request, named, originalText, bubble, previous = null, terminal = null) {
             bubble = bubble || this._appendMessage('bot', '', true);
             const root = AppState.getProjectRoot();
             this._setMessage(bubble, 'Planning the work…', true);
@@ -1170,7 +1221,7 @@
                 const asked = previous ? `${request}\n\nThe previous plan was:\n${previous}` : request;
                 const raw = await BoudicaApi.send(
                     `${this._sessionKey()}:plan`,
-                    Planner.buildPlanPrompt({ stack, request: asked, files, summaries: ProjectIndex.summaries(index, files), ranked, read }),
+                    Planner.buildPlanPrompt({ stack, request: asked, files, summaries: ProjectIndex.summaries(index, files), ranked, read, terminal: terminal || '' }),
                     { temperature: 0.2, maxTokens: 2000, signal: this._activeController?.signal,
                       project: await this._projectContext(named, originalText) }
                 );
@@ -1178,7 +1229,7 @@
             } catch (err) {
                 const { text: msg, tone } = this._describeError(err, "Couldn't plan it");
                 if (tone === 'error') {
-                    this._setMessageWithRetry(bubble, msg, tone, () => this._runWithLifecycle(() => this._planTask(request, named, originalText, bubble, previous)));
+                    this._setMessageWithRetry(bubble, msg, tone, () => this._runWithLifecycle(() => this._planTask(request, named, originalText, bubble, previous, terminal)));
                 } else {
                     this._setMessage(bubble, msg, false, tone);
                 }
@@ -1190,7 +1241,7 @@
             }
             if (plan.unreadable || !plan.steps.length) {
                 this._setMessageWithRetry(bubble, "Boudica didn't return a plan it could use. Try again, or say which files should change.", 'warning',
-                    () => this._runWithLifecycle(() => this._planTask(request, named, originalText, bubble, previous)));
+                    () => this._runWithLifecycle(() => this._planTask(request, named, originalText, bubble, previous, terminal)));
                 return;
             }
             const notes = [];

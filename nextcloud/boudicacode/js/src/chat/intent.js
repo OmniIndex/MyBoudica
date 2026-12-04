@@ -34,7 +34,10 @@
     const MAX_LISTED_FILES = 120;
     const MAX_CHANGE_FILES = 3;   // one request changes at most this many files (multi-file plans are a later step)
 
-    function buildIntentPrompt({ message, openFile, selection, files }) {
+    // The intent call only needs to see what the output points at.
+    const MAX_INTENT_TERMINAL_CHARS = 3000;
+
+    function buildIntentPrompt({ message, openFile, selection, files, terminal }) {
         const listed = (files || []).slice(0, MAX_LISTED_FILES);
         const more = (files || []).length > listed.length ? `\n(and ${files.length - listed.length} more)` : '';
         return (
@@ -45,6 +48,10 @@
             `Selected lines: ${selection ? `${selection.startLine}-${selection.endLine}` : 'none'}\n` +
             `Files in the project:\n${listed.length ? listed.join('\n') : '(none)'}${more}\n\n` +
             `Message:\n"""\n${message}\n"""\n\n` +
+            (terminal
+                ? BoudicaCode.PromptBuilder.filesPart(BoudicaCode.PromptBuilder.terminalBlock(
+                    terminal.length <= MAX_INTENT_TERMINAL_CHARS ? terminal : `${terminal.slice(0, MAX_INTENT_TERMINAL_CHARS)}\n[... more output]`)) + '\n\n'
+                : '') +
             `Reply with JSON only, no other text:\n` +
             `{"intent": "question" or "change" or "create" or "task" or "docs", "files": [...], "sure": true or false, "instruction": "..."}\n\n` +
             `- "question": they want an answer: an explanation, advice, a review, an opinion or ` +
@@ -62,6 +69,11 @@
             `ARCHITECTURE.md, a guide to the code saved as files. "files": the files or folders it is about, if any. ` +
             `A summary, overview or explanation of the project to read in the chat is a "question", even when ` +
             `they say "create" or "write" a summary.\n` +
+            (terminal
+                ? `- Terminal output is attached: asking to fix what it shows (an error, a failing test, a warning) is a ` +
+                  `"change", and "files" are the project files the output points to (for example the file and line in a ` +
+                  `compiler error), else the open file. Asking why it happens or what it means is a "question".\n`
+                : '') +
             `- "sure": false when the message could reasonably be read two ways.\n` +
             `- "instruction": for change, create, task or docs, the request restated as one clear instruction in the ` +
             `language of the message, keeping every detail they gave and adding nothing they did not ask for; ` +

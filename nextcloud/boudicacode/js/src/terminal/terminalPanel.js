@@ -26,6 +26,10 @@
  *   file saved in the editor or written by an applied review card is sent
  *   to ~/project too (POST /runner/files_in, a small tar), replacing the
  *   sandbox's copy of that file. Deletes and renames are not sent.
+ *   Fix this -> the output of the last command (or what is selected in the
+ *   terminal) waits above the chat's message box and goes with the next
+ *   message (chatPanel attachTerminalOutput). Read from xterm's own buffer:
+ *   nothing new is asked of the runner, and Boudica never types here.
  *   Close button or switching project -> POST /runner/close.
  *
  * Who the sandbox belongs to is decided on the server (the verified user);
@@ -95,6 +99,59 @@
         return { bytes: new Blob(blocks), skipped };
     }
 
+    // Fix this: how much output goes to Boudica. Long output keeps its start
+    // (the first error) and its end (the summary).
+    const FIX_MAX_LINES = 120;
+    const FIX_MAX_CHARS = 8000;
+    const PROMPT_RE = /^[\w.-]+@sandbox:[^\n]*?\$ ?/;      // sandbox/bash.bashrc PS1
+    const PROJECT_DIR_RE = /\/home\/dev\/project\//g;
+
+    /** xterm buffer -> logical lines (wrapped rows joined), trailing blanks dropped. */
+    function bufferLines(term) {
+        const buf = term.buffer.active;
+        const lines = [];
+        for (let i = 0; i < buf.length; i++) {
+            const row = buf.getLine(i);
+            if (!row) continue;
+            const text = row.translateToString(true);
+            if (row.isWrapped && lines.length) lines[lines.length - 1] += text;
+            else lines.push(text);
+        }
+        while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+        return lines;
+    }
+
+    /**
+     * The last command and its output: from the last prompt line that has a
+     * command after it, up to the prompt waiting now (left out). Without a
+     * prompt to go by (a program still running), the last FIX_MAX_LINES lines.
+     */
+    function lastCommandOutput(lines) {
+        let end = lines.length;
+        if (end && PROMPT_RE.test(lines[end - 1]) && !lines[end - 1].replace(PROMPT_RE, '').trim()) end--;
+        let start = -1;
+        for (let i = end - 1; i >= 0; i--) {
+            if (PROMPT_RE.test(lines[i]) && lines[i].replace(PROMPT_RE, '').trim()) { start = i; break; }
+        }
+        if (start < 0) start = Math.max(0, end - FIX_MAX_LINES);
+        return lines.slice(start, end).map((l) => (PROMPT_RE.test(l) ? `$ ${l.replace(PROMPT_RE, '')}` : l));
+    }
+
+    /** Cut to the limits, paths made relative to the project. */
+    function forBoudica(lines) {
+        let kept = lines;
+        if (kept.length > FIX_MAX_LINES) {
+            const half = FIX_MAX_LINES / 2;
+            kept = [...kept.slice(0, half), `[... ${kept.length - FIX_MAX_LINES} lines left out ...]`, ...kept.slice(-half)];
+        }
+        let text = kept.join('\n').replace(PROJECT_DIR_RE, '').trimEnd();
+        if (text.length > FIX_MAX_CHARS) {
+            const half = FIX_MAX_CHARS / 2;
+            text = `${text.slice(0, half)}\n[... output left out ...]\n${text.slice(-half)}`;
+        }
+        return { text, lines: lines.length };
+    }
+
     /** Blob -> base64 (no data: prefix), without building a huge string by hand. */
     function blobToBase64(blob) {
         return new Promise((resolve, reject) => {
@@ -131,6 +188,7 @@
                     <span class="bc-terminal__title">Test environment</span>
                     <span class="bc-terminal__status" data-role="status"></span>
                     <span class="bc-terminal__spacer"></span>
+                    <button type="button" data-action="fix" hidden title="Send the last command's output (or what you selected here) to Boudica with your next message">Fix this</button>
                     <button type="button" data-action="copy-back" hidden title="Review what you changed here, then save it to your project">Copy changes back</button>
                     <button type="button" data-action="reconnect" hidden>New shell</button>
                     <button type="button" data-action="close" title="Delete this test environment and everything in it">Close</button>
@@ -152,6 +210,8 @@
             this.reconnectBtn = this.mountEl.querySelector('[data-action="reconnect"]');
             this.copyBtn = this.mountEl.querySelector('[data-action="copy"]');
             this.copyBackBtn = this.mountEl.querySelector('[data-action="copy-back"]');
+            this.fixBtn = this.mountEl.querySelector('[data-action="fix"]');
+            this.fixBtn.addEventListener('click', () => this._fixThis());
 
             this.mountEl.querySelector('[data-action="close"]').addEventListener('click', () => this.close());
             this.keepBtn.addEventListener('click', () => this._keep());
@@ -440,6 +500,21 @@
             }
         }
 
+        /** The last command's output (or the selection) -> waiting in the chat to go with the next message. */
+        _fixThis() {
+            const chat = BoudicaCode.chatPanel;
+            if (!this.term || !chat) return;
+            const selected = (this.term.getSelection() || '').replace(/\s+$/, '');
+            const lines = selected ? selected.split('\n') : lastCommandOutput(bufferLines(this.term));
+            if (!lines.some((l) => l.trim())) {
+                this._notice('Nothing to send yet: run a command first, or select the output you mean.', 'fix');
+                return;
+            }
+            const out = forBoudica(lines);
+            chat.attachTerminalOutput({ text: out.text, lines: out.lines, selected: !!selected });
+            this._notice('');
+        }
+
         /** What changed in the sandbox -> a review card in the chat (nothing saved here). */
         async _copyBack() {
             const project = this.project;
@@ -564,6 +639,7 @@
             this.statusEl.textContent = text;
             if (this.button) this.button.classList.toggle('is-active', this.state === 'ready');
             this.copyBackBtn.hidden = !(this.state === 'ready' && this.copied);
+            this.fixBtn.hidden = this.state !== 'ready';
         }
 
         _notice(text, kind = '') {

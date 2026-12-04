@@ -51,7 +51,7 @@
      * @param {string[]} [ctx.ranked] - most related files first
      * @param {Array<{path: string, content: string}>} [ctx.read] - whole files worth seeing
      */
-    function buildPlanPrompt({ stack, request, files, summaries = {}, ranked = [], read = [] }) {
+    function buildPlanPrompt({ stack, request, files, summaries = {}, ranked = [], read = [], terminal = '' }) {
         const order = ranked.filter((p) => files.includes(p)).concat(files.filter((p) => !ranked.includes(p)));
         const lines = [];
         let used = 0;
@@ -62,6 +62,10 @@
         }
         let room = MAX_PLAN_FILE_CHARS;
         const shown = [];
+        if (terminal) {
+            shown.push(BoudicaCode.PromptBuilder.terminalBlock(terminal).trim());
+            room -= terminal.length;
+        }
         for (const f of read) {
             if (room < 400) break;
             const text = f.content.length <= room ? f.content : `${f.content.slice(0, room)}\n[... the rest is not shown]`;
