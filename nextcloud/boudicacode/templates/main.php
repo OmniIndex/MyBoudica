@@ -13,6 +13,7 @@
 // a single bundled script('boudicacode', 'boudica-code-main') call.
 
 style('boudicacode', 'style');
+style('boudicacode', 'xterm');
 
 // script()/style() (below) handle the CSP nonce automatically via
 // Nextcloud's own asset pipeline - but that does NOT cover the two inline
@@ -52,6 +53,11 @@ if (!empty($_['boudica_provisioned_key'])) {
     );
 }
 
+// xterm.js (terminal, js/vendor/xterm/README.md) BEFORE Monaco's AMD loader:
+// both are UMD and, once a global define() exists, register as AMD modules
+// instead of setting window.Terminal / window.FitAddon.
+script('boudicacode', 'vendor/xterm/xterm');
+script('boudicacode', 'vendor/xterm/addon-fit');
 // Monaco's AMD loader must load before anything that calls window.require.
 script('boudicacode', 'vendor/monaco/vs/loader');
 
@@ -82,6 +88,7 @@ script('boudicacode', 'src/editor/editorPanel');
 script('boudicacode', 'src/files/fileSearch');
 script('boudicacode', 'src/files/fileTree');
 script('boudicacode', 'src/chat/chatPanel');
+script('boudicacode', 'src/terminal/terminalPanel');
 script('boudicacode', 'src/main');
 ?>
 

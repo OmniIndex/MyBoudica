@@ -13,7 +13,7 @@
     'use strict';
 
     const BoudicaCode = global.BoudicaCode || (global.BoudicaCode = {});
-    const { bus, EVENTS, AppState, WebDavClient, EditorPanel, FileTree, ChatPanel, ProjectSwitcher } = BoudicaCode;
+    const { bus, EVENTS, AppState, WebDavClient, EditorPanel, FileTree, ChatPanel, ProjectSwitcher, TerminalPanel } = BoudicaCode;
 
     async function boot() {
         const root = document.getElementById('boudica-code-root');
@@ -33,7 +33,10 @@
             <div class="bc-projectbar" data-role="projectbar"></div>
             <div class="bc-layout">
                 <aside class="bc-panel bc-panel--files" data-role="files"></aside>
-                <main class="bc-panel bc-panel--editor" data-role="editor"></main>
+                <main class="bc-panel bc-panel--editor">
+                    <div class="bc-editor-host" data-role="editor"></div>
+                    <section class="bc-terminal" data-role="terminal" hidden></section>
+                </main>
                 <div class="bc-resizer" data-role="chat-resizer" title="Drag to resize the chat panel"></div>
                 <aside class="bc-panel bc-panel--chat" data-role="chat"></aside>
             </div>
@@ -68,6 +71,12 @@
 
         chatPanel.init();
         await editorPanel.init();
+
+        // Test environment terminal under the editor (2026-12-04, terminalPanel.js).
+        const terminalPanel = new TerminalPanel(root.querySelector('[data-role="terminal"]'), davClient);
+        terminalPanel.init();
+        terminalPanel.attachButton(root.querySelector('.bc-editor-toolbar'));
+        BoudicaCode.terminalPanel = terminalPanel;
 
         AppState.setProjectRoot(initialProjectRoot); // triggers FileTree's first load
         await fileTree.init();
