@@ -7,6 +7,34 @@ working directly on your Nextcloud files.
 
 ---
 
+## What's New (0.13)
+
+**Run and test your code: the Terminal.** Press **▦ Terminal** in the
+editor toolbar and a terminal opens under the editor, in a throwaway
+test environment for this project, with your project already copied in.
+Build it, run it, run its tests, install packages: it is a real Linux
+shell with the usual languages and build tools. Your Nextcloud files are
+not touched by anything you do there. See
+[Testing in the terminal](#testing-in-the-terminal).
+
+**Fix this.** When a command fails, press **Fix this** above the
+terminal. Boudica gets the output of the last command (or the lines you
+selected) and proposes a fix to the file the error points at, as a
+review card like any other change. One press: it sends by itself.
+
+**Copy changes back.** Changed or added files in the terminal (a fix
+you made there, a generated file, a lock file)? **Copy changes back**
+compares the test environment with your project and shows the
+differences as a review card. Nothing is saved until you **Apply**.
+
+**Saving keeps the terminal up to date.** A file you save in the
+editor, or a change you apply, is copied into the open test environment
+too, so the next build uses it.
+
+**Whole-file changes are checked.** If Boudica sends back only part of
+a file instead of the whole file, the change is not offered (it would
+delete the rest). The chat says so; try again.
+
 ## What's New (0.9)
 
 **Boudica reads your project once.** Press **Read project** under the
@@ -147,9 +175,10 @@ Boudica Code combines three things you'd normally juggle separately:
   file, or edit whatever's currently open, in plain language.
 - **A compile/build check** — the `▶ Check` button verifies your code
   (a real build for some stacks, a syntax check for others — see
-  *Checking and building your code* below). It never runs anything;
-  to actually run or test your code, download the project and do that
-  in your own environment for now.
+  *Checking and building your code* below). It never runs anything.
+- **A terminal** — **▦ Terminal** opens a throwaway test environment
+  with your project copied in, where you can build, run and test it
+  (see *Testing in the terminal* below).
 
 ---
 
@@ -240,9 +269,54 @@ be checked. What actually happens depends on the file type:
 - **Windows Batch (`.bat`/`.cmd`)** — not supported yet.
 
 None of this ever runs your code — it only parses or compiles it.
-Actually running or testing your program isn't supported in-browser
-yet; download the project and do that in your own environment for now
-(see *Known issues* below).
+To run or test your program, use the terminal (next section).
+
+### Testing in the terminal
+
+**▦ Terminal** in the editor toolbar opens a terminal under the editor.
+Behind it is a test environment made just for you and this project:
+
+1. **It starts fresh** ("Starting a fresh test environment…") and your
+   project is copied into `~/project` ("Copying your project in…"). The
+   terminal opens there.
+2. **Use it like any Linux shell.** It has C/C++ (gcc, cmake, make,
+   ninja, gdb), Python 3 with pip and venv, Node.js with npm, Java with
+   Maven, Go, SQLite, git and the usual command-line tools.
+3. **Packages can be installed** from the main package registries
+   (PyPI, npm, Maven Central and Gradle, Go modules, crates.io,
+   RubyGems, Packagist). The rest of the internet, your company network
+   and Boudica's own services cannot be reached from it.
+4. **Your files are safe.** The test environment works on a copy. To
+   bring changes made there into your project, press **Copy changes
+   back** (below). Files you save in the editor, and changes you apply,
+   are copied in by themselves ("Saved ... into the test environment
+   too").
+
+**Fix this.** After a command fails (a build error, a failing test, a
+stack trace), press **Fix this**. Boudica gets the output of the last
+command, or only the lines you selected in the terminal, and proposes a
+fix to the file and line the error names. The change comes as a review
+card: check it, **Apply**, then run the command again. Long output is
+shortened, keeping its start and end.
+
+**Copy changes back.** Press it to see what is different in
+`~/project` from your project: changed, new and deleted files, shown as
+one review card ("Made in the terminal. Nothing is saved until you
+apply it."). Left out: build and tool folders (`.git`,
+`node_modules`, `__pycache__`, virtual environments and similar),
+binary files, and any text file over 1 MB; the chat lists what was
+left out. At most 500 files at a time.
+
+**Limits.** Each test environment has 2 CPU cores, 4 GB of memory and
+3 GB of disk; a program that uses more memory stops the environment
+(the terminal says so). Only a few can run at once on a server: if all
+are in use, you see your place in line and yours starts by itself.
+
+**It is thrown away.** **Close** deletes the test environment and
+everything in it, and so does switching project. After 15 minutes with
+no typing or output it is deleted too (the terminal warns you a minute
+before). Copy back anything you want to keep first. Hiding the terminal
+with the toolbar button keeps it running.
 
 ### C++ header/implementation pairs
 
@@ -393,12 +467,10 @@ wanted.
 Some of these are deliberate scope decisions, not bugs — noted where
 that's the case.
 
-- **No "Run" or "Test" button.** *Deliberate, for now.* The `▶ Check`
-  button verifies your code compiles/parses (and for some stacks does
-  a real build) — it never executes it. Actually running or testing
-  code means executing arbitrary code safely, which needs a properly
-  sandboxed environment; that's planned as its own dedicated piece of
-  infrastructure rather than something added to the check button.
+- **Running code is in the terminal only.** The `▶ Check` button still
+  only compiles or parses; to run or test, open **▦ Terminal**. The
+  test environment has no graphical display, and the internet is
+  limited to package registries.
 - **No git integration.** *Deliberate, for now.* Projects scaffold
   with a `.gitignore`, but there's no `init`/`commit`/`push` from
   within the app.
