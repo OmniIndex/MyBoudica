@@ -45,9 +45,9 @@ class ProjectImportController extends Controller {
     private const MAX_TOTAL_BYTES = 500 * 1024 * 1024;
     private const MAX_LISTED_PROJECTS = 300;
     /** Folders left out of an import, and not looked into when opening a folder. */
-    private const SKIP_DIRS = ['.git', '.hg', '.svn', 'node_modules', '__pycache__', '.venv', 'venv',
+    public const SKIP_DIRS = ['.git', '.hg', '.svn', 'node_modules', '__pycache__', '.venv', 'venv',
         '.boudica_backups', '__MACOSX', '.mypy_cache', '.pytest_cache', '.tox', '.gradle'];
-    private const SKIP_FILES = ['.DS_Store', 'Thumbs.db', 'desktop.ini'];
+    public const SKIP_FILES = ['.DS_Store', 'Thumbs.db', 'desktop.ini'];
 
     /** Root files that say what a project is, strongest first. */
     private const MARKERS = [

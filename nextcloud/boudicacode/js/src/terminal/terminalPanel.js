@@ -11,7 +11,10 @@
  *   Terminal button -> POST /runner/open {project, label}
  *     queued   -> "you are number N in line", polled; starts by itself
  *     starting -> polled until ready
- *     ready    -> POST /runner/ticket -> WebSocket /runner/ws?ticket=...
+ *     ready    -> project copied in once per fresh sandbox (status.copied):
+ *                 GET /apps/boudicacode/project-archive (.tar.gz, Nextcloud
+ *                 session) -> POST /runner/files_in (base64) -> ~/project
+ *              -> POST /runner/ticket -> WebSocket /runner/ws?ticket=...
  *   While open: POST /runner/status every 30 s (heartbeat; the runner drops a
  *   sandbox after ~2 min without one, so a closed tab frees its slot).
  *   No terminal activity for 15 min closes it; a minute before, a bar offers
@@ -41,6 +44,16 @@
         url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
         url.search = `?ticket=${encodeURIComponent(ticket)}`;
         return url.toString();
+    }
+
+    /** Blob -> base64 (no data: prefix), without building a huge string by hand. */
+    function blobToBase64(blob) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result).split(',', 2)[1] || '');
+            reader.onerror = () => reject(new Error('Could not read the packed project.'));
+            reader.readAsDataURL(blob);
+        });
     }
 
     class TerminalPanel {
@@ -76,6 +89,7 @@
                     <span data-role="notice-text"></span>
                     <button type="button" data-action="keep" hidden>Keep it</button>
                     <button type="button" data-action="retry" hidden>Retry</button>
+                    <button type="button" data-action="copy" hidden>Copy project in</button>
                 </div>
                 <div class="bc-terminal__screen" data-role="screen"></div>
             `;
@@ -86,11 +100,13 @@
             this.keepBtn = this.mountEl.querySelector('[data-action="keep"]');
             this.retryBtn = this.mountEl.querySelector('[data-action="retry"]');
             this.reconnectBtn = this.mountEl.querySelector('[data-action="reconnect"]');
+            this.copyBtn = this.mountEl.querySelector('[data-action="copy"]');
 
             this.mountEl.querySelector('[data-action="close"]').addEventListener('click', () => this.close());
             this.keepBtn.addEventListener('click', () => this._keep());
             this.retryBtn.addEventListener('click', () => this.open());
             this.reconnectBtn.addEventListener('click', () => this._connect());
+            this.copyBtn.addEventListener('click', () => this._copyIn());
             this._wireResize(this.mountEl.querySelector('[data-role="resize"]'));
 
             const stored = parseInt(localStorage.getItem(HEIGHT_KEY) || '', 10);
@@ -156,6 +172,7 @@
             this.state = 'none';
             this.mountEl.hidden = true;
             this._notice('');
+            this.copyBtn.hidden = true;
             if (this.term) this.term.reset();
             if (!project) return;
             try {
@@ -191,7 +208,7 @@
                     break;
                 case 'ready':
                     this._status('running');
-                    if (prev === 'ready' && !this.ws && !this.connecting) {
+                    if (prev === 'ready' && !this.ws && !this.connecting && !this.copying) {
                         // The shell ended but the sandbox is still there: "New shell"
                         // reconnects (never the heartbeat by itself).
                         this._notice(`${this.endedReason || 'The terminal closed.'} Files you made are still there until the test environment closes.`, 'ended');
@@ -201,7 +218,7 @@
                     } else if (prev !== 'ready' || this.noticeEl.dataset.kind === 'idle') {
                         this._notice('');
                     }
-                    if (prev !== 'ready') this._connect();
+                    if (prev !== 'ready') this._becameReady(status);
                     this._schedule(HEARTBEAT_MS);
                     break;
                 case 'error':
@@ -263,6 +280,58 @@
             this.retryBtn.hidden = false;
         }
 
+        // ── copying the project in ─────────────────────────────────────
+
+        /** A fresh sandbox gets the project first, then the terminal (so `ls` sees it). */
+        async _becameReady(status) {
+            if (!status.copied) await this._copyIn();
+            if (this.state === 'ready' && !this.ws) this._connect();
+        }
+
+        /**
+         * Packs the project in Nextcloud (the person's own files, server side)
+         * and sends it to the runner. Only once per fresh sandbox by itself:
+         * copying again would overwrite what was changed inside it.
+         */
+        async _copyIn() {
+            const project = this.project;
+            const root = AppState.getProjectRoot();
+            if (!project || !root || this.copying) return;
+            this.copying = true;
+            this.copyBtn.hidden = true;
+            this._notice('Copying your project in…', 'copy');
+            try {
+                const url = (global.OC && OC.generateUrl)
+                    ? OC.generateUrl('/apps/boudicacode/project-archive')
+                    : '/apps/boudicacode/project-archive';
+                const res = await fetch(`${url}?path=${encodeURIComponent(root)}`, {
+                    headers: { requesttoken: (global.OC && OC.requestToken) || '' },
+                });
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    throw new Error(err.error || `Packing the project failed (${res.status}).`);
+                }
+                const files = parseInt(res.headers.get('X-Files') || '0', 10);
+                const skipped = parseInt(res.headers.get('X-Skipped') || '0', 10);
+                const tar = await blobToBase64(await res.blob());
+                if (project !== this.project) return;
+                await BoudicaApi.postJson('/runner/files_in', { project, tar, gzip: true });
+                if (project !== this.project) return;
+                const left = skipped ? ` (${skipped} left out: .git, node_modules, backups and the like)` : '';
+                this._notice(`Copied ${files} file${files === 1 ? '' : 's'} into ~/project${left}. Changes you make here are not saved to your files.`, 'copy');
+                setTimeout(() => {
+                    if (this.noticeEl.dataset.kind === 'copy') this._notice('');
+                }, 10000);
+            } catch (err) {
+                if (project === this.project) {
+                    this._notice(`Your project was not copied in: ${err.message}`, 'copy');
+                    this.copyBtn.hidden = false;
+                }
+            } finally {
+                this.copying = false;
+            }
+        }
+
         // ── the terminal itself ────────────────────────────────────────
 
         _ensureTerm() {
@@ -295,7 +364,7 @@
                 ws.binaryType = 'arraybuffer';
                 this.ws = ws;
                 ws.onopen = () => {
-                    if (this.noticeEl.dataset.kind !== 'idle') this._notice('');   // e.g. "The shell ended."
+                    if (this.noticeEl.dataset.kind === 'ended') this._notice('');   // "The shell ended."
                     this._fit();
                     this._send({ t: 'r', c: this.term.cols, r: this.term.rows });
                     this.term.focus();

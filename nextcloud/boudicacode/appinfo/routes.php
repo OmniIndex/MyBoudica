@@ -28,6 +28,8 @@ return [
         ['name' => 'projectImport#projects', 'url' => '/projects', 'verb' => 'GET'],
         ['name' => 'projectImport#importZip', 'url' => '/import-zip', 'verb' => 'POST'],
         ['name' => 'projectImport#openFolder', 'url' => '/open-folder', 'verb' => 'POST'],
+        // The project as .tar.gz for the test environment (runner, 2026-12-04).
+        ['name' => 'projectArchive#archive', 'url' => '/project-archive', 'verb' => 'GET'],
         [
             'name' => 'compile#check',
             'url' => '/compile-check',
