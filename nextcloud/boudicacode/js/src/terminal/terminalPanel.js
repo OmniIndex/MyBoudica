@@ -188,7 +188,7 @@
                     <span class="bc-terminal__title">Test environment</span>
                     <span class="bc-terminal__status" data-role="status"></span>
                     <span class="bc-terminal__spacer"></span>
-                    <button type="button" data-action="fix" hidden title="Send the last command's output (or what you selected here) to Boudica with your next message">Fix this</button>
+                    <button type="button" data-action="fix" hidden title="Send the last command's output (or what you selected here) to Boudica to fix">Fix this</button>
                     <button type="button" data-action="copy-back" hidden title="Review what you changed here, then save it to your project">Copy changes back</button>
                     <button type="button" data-action="reconnect" hidden>New shell</button>
                     <button type="button" data-action="close" title="Delete this test environment and everything in it">Close</button>
@@ -511,7 +511,7 @@
                 return;
             }
             const out = forBoudica(lines);
-            chat.attachTerminalOutput({ text: out.text, lines: out.lines, selected: !!selected });
+            chat.attachTerminalOutput({ text: out.text, lines: out.lines, selected: !!selected }, { send: true });
             this._notice('');
         }
 

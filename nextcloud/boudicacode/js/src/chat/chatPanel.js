@@ -1028,12 +1028,21 @@
          * through the normal route (intent.js: an answer, a change card or a
          * plan), so nothing is written without a review. Boudica never types
          * into the terminal. `null` drops it.
+         * With `send`, "Fix this" goes at once (user decision 12-04: one
+         * press, not Fix this + Send); while a request is still running the
+         * output waits above the box instead. Whatever is typed in the box
+         * stays there.
          * @param {{text: string, lines: number, selected: boolean}|null} output
+         * @param {{send?: boolean}} [opts]
          */
-        attachTerminalOutput(output) {
+        attachTerminalOutput(output, { send = false } = {}) {
             this.attachment = output && output.text ? output : null;
             this.attachmentEl.hidden = !this.attachment;
             if (!this.attachment) return;
+            if (send && !this._activeController) {
+                this._handleSubmit('Fix this');
+                return;
+            }
             const what = output.selected ? 'Selected terminal output' : 'Terminal output of the last command';
             this.attachmentEl.querySelector('[data-role="attachment-label"]').textContent =
                 `${what} (${output.lines} line${output.lines === 1 ? '' : 's'}) goes with your message`;
