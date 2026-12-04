@@ -84,6 +84,22 @@
         return idx === -1 ? path : path.slice(idx + 1);
     }
 
+    /**
+     * A whole-file reply that is plainly only part of the file (12-04: a
+     * 13-line main.cpp came back as its one fixed line, after the server's
+     * reasoning-budget retry, and Apply saved that over the file). Less than
+     * half the lines of a file of 6 lines or more is never offered as its new
+     * version: to remove most of a file, the person does it in the editor.
+     * @returns {string} why it was refused, or '' when it looks whole
+     */
+    function partOfFile(before, after) {
+        const b = String(before || '').replace(/\n+$/, '').split('\n').length;
+        const a = String(after || '').replace(/\n+$/, '').split('\n').length;
+        if (b < 6 || a >= b / 2) return '';
+        return `Boudica sent back only part of the file (${a} of ${b} lines), so it was not offered. Try again; ` +
+            `to remove most of a file, do it in the editor`;
+    }
+
     function ensureTrailingNewline(text) {
         return text.endsWith('\n') ? text : text + '\n';
     }
@@ -920,19 +936,30 @@
                         continue;
                     }
                     const stack = await this._resolveStack(path);
-                    const raw = await BoudicaApi.send(
-                        this._sessionKey(),
-                        PromptBuilder.buildEditPrompt(path, before, instruction, stack, {
-                            selection: path === openFile ? this._selectionIn(path) : null,
-                            otherFiles: paths.filter((p) => p !== path),
-                            terminal: terminal || undefined,
-                        }),
-                        { temperature: 0.2, maxTokens: 8192, signal: this._activeController?.signal,
-                          project: await this._projectContext(paths, originalText) }
-                    );
-                    const code = PromptBuilder.cleanCodeResponse(raw);
+                    let code = '';
+                    let partial = '';
+                    for (let attempt = 0; attempt < 2; attempt++) {     // a part of the file: ask once more
+                        const raw = await BoudicaApi.send(
+                            this._sessionKey(),
+                            PromptBuilder.buildEditPrompt(path, before, instruction, stack, {
+                                selection: path === openFile ? this._selectionIn(path) : null,
+                                otherFiles: paths.filter((p) => p !== path),
+                                terminal: terminal || undefined,
+                            }),
+                            { temperature: 0.2, maxTokens: 8192, signal: this._activeController?.signal,
+                              project: await this._projectContext(paths, originalText) }
+                        );
+                        code = PromptBuilder.cleanCodeResponse(raw);
+                        partial = code.trim() ? partOfFile(before, code) : '';
+                        if (!partial) break;
+                        this._setMessage(bubble, `Boudica sent back only part of ${path}; asking again…`, true);
+                    }
                     if (!code.trim()) {
                         skipped.push(`${path} (Boudica returned nothing)`);
+                        continue;
+                    }
+                    if (partial) {
+                        skipped.push(`${path}: ${partial}`);
                         continue;
                     }
                     const after = ensureTrailingNewline(code);
@@ -1178,6 +1205,8 @@
                           project: await this._projectContext(paths, request) }
                     );
                     const code = PromptBuilder.cleanCodeResponse(raw);
+                    const partial = code.trim() ? partOfFile(f.after, code) : '';
+                    if (partial) throw new Error(`${f.path}: ${partial}`);
                     files.push({ path: f.path, before: f.before, after: code.trim() ? ensureTrailingNewline(code) : f.after });
                 }
             } catch (err) {
@@ -1267,7 +1296,10 @@
                         { temperature: 0.2, maxTokens: 8192, signal: this._activeController?.signal,
                           project: await this._projectContext([row.path], request) }
                     );
-                    return PromptBuilder.cleanCodeResponse(raw);
+                    const code = PromptBuilder.cleanCodeResponse(raw);
+                    const partial = typeof current === 'string' && code.trim() ? partOfFile(current, code) : '';
+                    if (partial) throw new Error(partial);
+                    return code;
                 },
             });
         }
