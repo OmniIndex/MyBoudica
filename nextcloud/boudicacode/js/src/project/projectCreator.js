@@ -77,7 +77,7 @@
         for (const [relPath, content] of Object.entries(plan.files)) {
             const fullPath = `${safeName}/${relPath}`;
             await ensureRemoteDir(client, dirname(fullPath));
-            await client.writeFile(fullPath, content);
+            await client.writeFile(fullPath, content, { origin: 'app' });   // template files, not Boudica's
             fileCount++;
         }
 

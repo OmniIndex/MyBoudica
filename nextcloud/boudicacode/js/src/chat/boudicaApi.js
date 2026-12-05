@@ -245,6 +245,26 @@
          * /project_memory) with the same credentials as send(). Resolves
          * with the parsed reply; rejects with the server's error text.
          */
+        /**
+         * Activity log (2026-12-05): the id Boudica gives each answer
+         * (prompt_audit_log), kept until the chat panel takes them for a
+         * proposal, so an applied change records which requests made it
+         * (the person's intent stays in Boudica's own log, not copied).
+         */
+        _noteAuditId(id) {
+            if (id === undefined || id === null || id === '' || id === 0) return;
+            if (!this._auditIds) this._auditIds = [];
+            const s = String(id);
+            if (!this._auditIds.includes(s)) this._auditIds.push(s);
+        }
+
+        /** The ids noted since the last call (and forgets them). */
+        takeAuditIds() {
+            const ids = this._auditIds || [];
+            this._auditIds = [];
+            return ids;
+        }
+
         async postJson(path, payload) {
             const { apiKey, userId } = await resolveCredentials();
             const res = await wrapEndpointFetch(`${apiBase()}${path}`, {
@@ -274,6 +294,7 @@
             if (data.error) {
                 throw new Error(data.error);
             }
+            this._noteAuditId(data.audit_id);
             return stripChannelThought(data.response || data.text || '');
         }
 
@@ -312,6 +333,7 @@
                 if (chunk.error) {
                     throw new Error(chunk.error);
                 }
+                if (chunk.audit_id) this._noteAuditId(chunk.audit_id);
                 if (chunk.type === 'token') {
                     fullContent += chunk.token;
                     onToken(stripChannelThought(fullContent));

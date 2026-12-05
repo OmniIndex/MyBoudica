@@ -332,6 +332,7 @@
          * _handleSubmit() itself and re-appending a new user-message bubble.
          */
         async _runWithLifecycle(taskFn) {
+            BoudicaApi.takeAuditIds();   // a proposal only names requests made for it
             this._activeController = new AbortController();
             this._setBusy(true);
             try {
@@ -808,7 +809,7 @@
                 const diskContent = await this.davClient.readFile(path);
                 const backupPath = `.boudica_backups/${path}.${Date.now()}`;
                 await this._ensureRemoteDir(this.davClient, dirname(backupPath));
-                await this.davClient.writeFile(backupPath, diskContent);
+                await this.davClient.writeFile(backupPath, diskContent, { origin: 'backup' });
                 return backupPath;
             } catch (err) {
                 console.warn('Boudica Code: backup failed, proceeding without one', err);
@@ -864,7 +865,7 @@
             const chosen = backups[n - 1];
             try {
                 const content = await this.davClient.readFile(chosen.path);
-                await this.davClient.writeFile(path, content);
+                await this.davClient.writeFile(path, content, { origin: 'restore' });
                 const when = new Date(chosen.timestamp).toLocaleString();
                 this._appendMessage('bot', `Restored ${path} from the backup made ${when}.`, false, 'success');
 
@@ -996,12 +997,18 @@
          * in the editor (editorPanel.js openReview); several files open
          * there from the card's "Review in editor".
          */
-        _showProposal(bubble, { title, instruction, files, note = '', refine = true }) {
+        _showProposal(bubble, { title, instruction, files, note = '', refine = true, origin = 'ai', priorRequests = [] }) {
             const root = AppState.getProjectRoot();
+            // Activity log: who made this change. "ai" cards name the
+            // Boudica requests behind them (priorRequests: a revised card
+            // keeps the original's).
+            const requests = origin === 'ai' ? [...priorRequests, ...BoudicaApi.takeAuditIds()] : [];
             const card = new ProposalCard({
                 title,
                 instruction,
                 files,
+                origin,
+                requests,
                 onReview: (c) => this._reviewInEditor(c, root, true),
                 onFinish: (c) => BoudicaCode.editorPanel && BoudicaCode.editorPanel.closeReviews(c.id),
                 onApply: (c) => this._applyProposal(c, root, false),
@@ -1102,6 +1109,7 @@
                 files,
                 note: notes.join(' '),
                 refine: false,
+                origin: 'test_environment',
             });
             return files.length;
         }
@@ -1170,7 +1178,7 @@
                     } else {
                         await this._ensureRemoteDir(this.davClient, dirname(f.path));
                     }
-                    await this.davClient.writeFile(f.path, f.after);
+                    await this.davClient.writeFile(f.path, f.after, { origin: card.opts.origin || 'ai', requests: card.opts.requests || [] });
                     bus.emit(EVENTS.CHAT_COMMAND_EXECUTED, { command: existed ? 'edit' : 'create', result: { path: f.path } });
                     if (AppState.getOpenFilePaths().includes(f.path)) {
                         bus.emit(EVENTS.FILE_EXTERNALLY_UPDATED, { path: f.path, content: f.after });
@@ -1228,6 +1236,7 @@
                 title: card.opts.title,
                 instruction: card.opts.instruction ? `${card.opts.instruction} Then: ${request}` : request,
                 files,
+                priorRequests: card.opts.requests || [],
             });
         }
 

@@ -139,14 +139,26 @@
             return Date.parse(res.headers.get('Last-Modified') || '') || 0;
         }
 
-        async writeFile(relativePath, content) {
+        /**
+         * Writes a file. `opts.origin` says who made the content, for the
+         * activity log (2026-12-05, lib/Listener/FileActivityListener.php):
+         * "person" (default: typed or pasted by the person), "ai" (an
+         * applied Boudica proposal; opts.requests = the Boudica request ids
+         * it came from), "restore", "backup", "app" (the app's own files),
+         * "test_environment" (copied back from the terminal).
+         */
+        async writeFile(relativePath, content, opts = {}) {
             const fullPath = joinPath(this.projectRoot, relativePath);
+            const headers = {
+                requesttoken: requestToken(),
+                'Content-Type': 'text/plain',
+                'X-Boudica-Origin': opts.origin || 'person',
+            };
+            const requests = (opts.requests || []).map(String).filter((r) => /^[A-Za-z0-9-]{1,64}$/.test(r)).slice(0, 20);
+            if (requests.length) headers['X-Boudica-Request'] = requests.join(',');
             const res = await fetch(davUrl(fullPath), {
                 method: 'PUT',
-                headers: {
-                    requesttoken: requestToken(),
-                    'Content-Type': 'text/plain',
-                },
+                headers,
                 body: content,
             });
             if (!res.ok) {
@@ -171,7 +183,7 @@
             const fullPath = joinPath(this.projectRoot, relativePath);
             const res = await fetch(davUrl(fullPath), {
                 method: 'DELETE',
-                headers: { requesttoken: requestToken() },
+                headers: { requesttoken: requestToken(), 'X-Boudica-Origin': 'person' },
             });
             if (!res.ok) {
                 throw new Error(`WebDAV delete failed (${res.status}) for ${fullPath}`);
@@ -198,6 +210,7 @@
                     requesttoken: requestToken(),
                     Destination: absoluteDavUrl(destFull),
                     Overwrite: overwrite ? 'T' : 'F',
+                    'X-Boudica-Origin': 'person',
                 },
             });
             if (!res.ok) {
@@ -219,6 +232,7 @@
                     requesttoken: requestToken(),
                     Destination: absoluteDavUrl(destFull),
                     Overwrite: overwrite ? 'T' : 'F',
+                    'X-Boudica-Origin': 'person',
                 },
             });
             if (!res.ok) {

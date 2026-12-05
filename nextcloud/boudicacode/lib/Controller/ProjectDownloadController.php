@@ -2,6 +2,7 @@
 
 namespace OCA\BoudicaCode\Controller;
 
+use OCA\BoudicaCode\Service\ActivityLog;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\DataDisplayResponse;
 use OCP\AppFramework\Http\NotFoundResponse;
@@ -30,7 +31,8 @@ class ProjectDownloadController extends Controller {
         string $appName,
         IRequest $request,
         IRootFolder $rootFolder,
-        IUserSession $userSession
+        IUserSession $userSession,
+        private ActivityLog $activity
     ) {
         parent::__construct($appName, $request);
         $this->rootFolder = $rootFolder;
@@ -70,13 +72,19 @@ class ProjectDownloadController extends Controller {
         $zip = new ZipArchive();
         $zip->open($tmpZipPath, ZipArchive::OVERWRITE);
 
-        $this->addFolderToZip($targetNode, $zip, '');
+        // One project_download event covers every file read here (activity log).
+        ActivityLog::withoutReads(fn () => $this->addFolderToZip($targetNode, $zip, ''));
+        $files = $zip->numFiles;
         $zip->close();
 
         $zipContent = file_get_contents($tmpZipPath);
         unlink($tmpZipPath);
 
         $downloadName = ($path === '' ? 'project' : basename($path)) . '.zip';
+        $this->activity->record('project_download', [
+            'project' => $path, 'bytes' => strlen($zipContent), 'sha256' => hash('sha256', $zipContent),
+            'detail' => array_filter(['files' => $files, 'whole_home' => $path === '' ? true : null]),
+        ]);
 
         $response = new DataDisplayResponse($zipContent, 200, [
             'Content-Type' => 'application/zip',

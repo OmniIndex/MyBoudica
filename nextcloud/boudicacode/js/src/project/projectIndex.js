@@ -79,7 +79,7 @@
         } catch (err) {
             // exists already
         }
-        await davClient.writeFile(INDEX_PATH, JSON.stringify(index, null, 1) + '\n');
+        await davClient.writeFile(INDEX_PATH, JSON.stringify(index, null, 1) + '\n', { origin: 'app' });
     }
 
     function buildSummaryPrompt(path, content) {

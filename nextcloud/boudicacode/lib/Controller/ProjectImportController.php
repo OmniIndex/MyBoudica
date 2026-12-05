@@ -2,6 +2,7 @@
 
 namespace OCA\BoudicaCode\Controller;
 
+use OCA\BoudicaCode\Service\ActivityLog;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\Files\File;
@@ -74,7 +75,8 @@ class ProjectImportController extends Controller {
     private IRootFolder $rootFolder;
     private IUserSession $userSession;
 
-    public function __construct(string $appName, IRequest $request, IRootFolder $rootFolder, IUserSession $userSession) {
+    public function __construct(string $appName, IRequest $request, IRootFolder $rootFolder, IUserSession $userSession,
+                                private ActivityLog $activity) {
         parent::__construct($appName, $request);
         $this->rootFolder = $rootFolder;
         $this->userSession = $userSession;
@@ -177,6 +179,11 @@ class ProjectImportController extends Controller {
             }
         }
 
+        $this->activity->record('project_open_folder', [
+            'project' => $path,
+            'detail' => ['files' => count(array_filter($paths, fn ($p) => $p !== self::PROJECT_FILE)),
+                         'already_project' => $already],
+        ]);
         return new JSONResponse([
             'projectRoot' => $path,
             'name' => $config['name'],
@@ -284,6 +291,8 @@ class ProjectImportController extends Controller {
     }
 
     private function unpack(string $zipPath, Folder $parentFolder, string $parent, string $safeName, string $sourceLabel): JSONResponse {
+        $zipHash = (string)hash_file('sha256', $zipPath);    // activity log: the uploaded file's fingerprint
+        $zipBytes = (int)filesize($zipPath);
         $zip = new ZipArchive();
         if ($zip->open($zipPath, ZipArchive::RDONLY) !== true) {
             return $this->fail('That file is not a .zip that can be opened.');
@@ -451,6 +460,11 @@ class ProjectImportController extends Controller {
         }
 
         $codeFiles = array_values(array_filter($paths, fn ($p) => $p !== self::PROJECT_FILE));
+        $this->activity->record('project_import', [
+            'project' => $parent === '' ? $safeName : "$parent/$safeName",
+            'path' => $sourceLabel, 'bytes' => $zipBytes, 'sha256' => $zipHash,
+            'detail' => ['files' => count($codeFiles), 'unpacked_bytes' => $total, 'failed' => count($failed)],
+        ]);
         return new JSONResponse([
             'projectRoot' => $parent === '' ? $safeName : "$parent/$safeName",
             'name' => $config['name'],

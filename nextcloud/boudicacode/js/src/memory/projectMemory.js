@@ -85,7 +85,7 @@
             const updated = config
                 ? { ...config, project_id: newId() }
                 : { name: root.split('/').pop(), project_id: newId(), created: new Date().toISOString() };
-            await davClient.writeFile(PROJECT_FILE, JSON.stringify(updated, null, 2) + '\n');
+            await davClient.writeFile(PROJECT_FILE, JSON.stringify(updated, null, 2) + '\n', { origin: 'app' });
             return updated.project_id;
         })();
         idCache.set(key, pending);

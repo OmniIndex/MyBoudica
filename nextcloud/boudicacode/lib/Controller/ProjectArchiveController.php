@@ -2,6 +2,7 @@
 
 namespace OCA\BoudicaCode\Controller;
 
+use OCA\BoudicaCode\Service\ActivityLog;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\JSONResponse;
@@ -38,7 +39,8 @@ class ProjectArchiveController extends Controller {
     private IRootFolder $rootFolder;
     private IUserSession $userSession;
 
-    public function __construct(string $appName, IRequest $request, IRootFolder $rootFolder, IUserSession $userSession) {
+    public function __construct(string $appName, IRequest $request, IRootFolder $rootFolder, IUserSession $userSession,
+                                private ActivityLog $activity) {
         parent::__construct($appName, $request);
         $this->rootFolder = $rootFolder;
         $this->userSession = $userSession;
@@ -82,6 +84,8 @@ class ProjectArchiveController extends Controller {
                 fwrite($out, $packed);
             }
         };
+        // One project_archive event covers every file read here (activity log).
+        ActivityLog::withoutReads(function () use ($entries, $write) {
         foreach ($entries as [$name, $node]) {
             if ($node instanceof Folder) {
                 $write(self::header($name . '/', 0, '5', $node->getMTime(), 0755));
@@ -111,8 +115,17 @@ class ProjectArchiveController extends Controller {
                 $write(str_repeat("\0", $pad));
             }
         }
+        });
         $write(str_repeat("\0", 1024), ZLIB_FINISH);   // end of archive
         rewind($out);
+        $hash = hash_init('sha256');
+        hash_update_stream($hash, $out);
+        $packed = ftell($out);
+        rewind($out);
+        $this->activity->record('project_archive', [
+            'project' => $path, 'bytes' => $packed, 'sha256' => hash_final($hash),
+            'detail' => ['files' => $stats['files'], 'skipped' => $stats['skipped'], 'to' => 'test_environment'],
+        ]);
 
         $response = new StreamResponse($out, Http::STATUS_OK, [
             'Content-Type' => 'application/gzip',
