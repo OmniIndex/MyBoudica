@@ -76,7 +76,10 @@ class RagStorageMountListener implements IEventListener {
                 'local',
                 'null::null',
                 ['datadir' => self::CORPUS_USERS_ROOT . '/' . $uid . '/public'],
-                ['enable_sharing' => false],
+                // Not encrypted (2026-12-06): this folder is the Boudica knowledge base,
+                // read straight from disk by the ingester; Nextcloud encrypts external
+                // storage unless the mount says encrypt = false (strictly false).
+                ['enable_sharing' => false, 'encrypt' => false],
                 [$uid],
                 null,
             );

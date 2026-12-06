@@ -118,7 +118,17 @@ class Convert extends Command {
             if ($info->getType() === FileInfo::TYPE_FOLDER) {
                 $this->walk($view, $uid, $path, $out, $dry, $max);
             } elseif (!str_starts_with($info->getName(), '.bcconv-')) {
-                $this->file($view, $uid, $path, $info, $out, $dry, $max);
+                // One file that is locked or unreadable never stops the run (2026-12-06:
+                // a file open in an editor ended the whole first run on ts-1).
+                try {
+                    $this->file($view, $uid, $path, $info, $out, $dry, $max);
+                } catch (\OCP\Lock\LockedException $e) {
+                    $this->failed++;
+                    $out->writeln("<error>in use, not converted (run again later): $uid/$path</error>");
+                } catch (\Throwable $e) {
+                    $this->failed++;
+                    $out->writeln("<error>failed, left as it was: $uid/$path: " . $e->getMessage() . '</error>');
+                }
             }
         }
     }
@@ -131,6 +141,12 @@ class Convert extends Command {
             return;
         }
         $internal = $info->getInternalPath();
+        if (!$enc->shouldEncrypt($internal)) {
+            // Storage Nextcloud does not encrypt (e.g. an external mount with
+            // encrypt = false, like the Boudica knowledge base folder): left plain.
+            $this->skipped++;
+            return;
+        }
         $raw = $enc->getWrapperStorage();
         $module = $this->moduleOf($raw, $internal);
         if ($module === Module::ID || (int)$raw->filesize($internal) === 0) {
@@ -167,6 +183,18 @@ class Convert extends Command {
         } catch (\Throwable $e) {
             $this->failed++;
             $out->writeln("<error>in use, not converted (run again later): $uid/$path</error>");
+            return;
+        }
+        try {
+            // An edit lock (files_lock app, e.g. left by the Text editor) refuses
+            // writes below this wrapper half way through the switch (2026-12-06,
+            // ts-1): touch with its own date first, which changes nothing but is
+            // refused the same way.
+            $raw->touch($internal, (int)$info->getMTime());
+        } catch (\Throwable $e) {
+            $view->unlockFile($path, ILockingProvider::LOCK_EXCLUSIVE);
+            $this->failed++;
+            $out->writeln("<error>locked for editing, not converted (unlock it, then run again): $uid/$path</error>");
             return;
         }
         $tmp = null;
@@ -259,7 +287,11 @@ class Convert extends Command {
         } catch (\Throwable $e) {
             $this->failed++;
             if ($journal !== null && $raw->file_exists($journal . '.json')) {
-                $this->undo($raw, $storage, $uid, $journal);
+                try {
+                    $this->undo($raw, $storage, $uid, $journal, $out);
+                } catch (\Throwable $u) {
+                    $out->writeln("<error>could not put back yet (kept for the next run): $uid/$path: " . $u->getMessage() . '</error>');
+                }
             }
             if ($tmp !== null) {
                 if ($raw->file_exists($tmp)) {
@@ -276,24 +308,45 @@ class Convert extends Command {
         }
     }
 
-    /** Puts a journalled original back: raw bytes, file-list fields, no key entry of ours for a file. */
-    private function undo($raw, $storage, string $uid, string $journal): void {
+    /**
+     * Puts a journalled original back: raw bytes, file-list fields, no key entry
+     * of ours for a file. Changes only what differs (2026-12-06: a run stopped
+     * before the switch left the original in place, and moving it again failed
+     * on an edit lock). A file saved by someone since the journal was written
+     * (its etag changed) is never put back: that would lose the save; the
+     * journal's raw copy is kept beside it as <journal>.raw.kept.
+     */
+    private function undo($raw, $storage, string $uid, string $journal, ?OutputInterface $out = null): void {
         $j = json_decode((string)$raw->file_get_contents($journal . '.json'), true);
         if (!is_array($j) || !is_string($j['path'] ?? null)) {
             return;
         }
-        if ($raw->file_exists($journal . '.raw')) {
-            if ($raw->file_exists($j['path'])) {
-                $raw->unlink($j['path']);
-            }
-            $raw->rename($journal . '.raw', $j['path']);
-        }
         $cache = $storage->getCache();
         $entry = $cache->get($j['path']);
+        if ($entry && $entry->getEtag() !== ($j['fields']['etag'] ?? null)) {
+            if ($raw->file_exists($journal . '.raw')) {
+                $raw->rename($journal . '.raw', $journal . '.raw.kept');
+            }
+            $raw->unlink($journal . '.json');
+            $out?->writeln("<comment>saved again since the interrupted run, left as it is now: $uid/{$j['path']} (old copy: $uid/$journal.raw.kept)</comment>");
+            return;
+        }
+        if ($raw->file_exists($journal . '.raw')) {
+            if ($raw->file_exists($j['path']) && $raw->hash('sha256', $j['path']) === $raw->hash('sha256', $journal . '.raw')) {
+                $raw->unlink($journal . '.raw');             // the switch never happened: the original is in place
+            } else {
+                if ($raw->file_exists($j['path'])) {
+                    $raw->unlink($j['path']);
+                }
+                $raw->rename($journal . '.raw', $j['path']);
+            }
+        }
         if ($entry) {
             $cache->update($entry->getId(), $j['fields']);
         }
-        $raw->touch($j['path'], (int)$j['fields']['mtime']);
+        if ((int)$raw->filemtime($j['path']) !== (int)$j['fields']['mtime']) {
+            $raw->touch($j['path'], (int)$j['fields']['mtime']);
+        }
         if (($j['kind'] ?? '') === 'file') {
             $this->keys->deleteFileKey('/' . $uid . '/' . $j['path'], 'fileKey', Module::ID);
         }
@@ -323,8 +376,14 @@ class Convert extends Command {
             }
         }
         foreach ($names as $name) {
-            $this->undo($raw, $storage, $uid, self::WORK . '/' . substr($name, 0, -5));
-            $out->writeln("put back after an interrupted run: $uid/" . self::WORK . "/$name");
+            try {
+                $this->undo($raw, $storage, $uid, self::WORK . '/' . substr($name, 0, -5), $out);
+                $out->writeln("put back after an interrupted run: $uid/" . self::WORK . "/$name");
+            } catch (\Throwable $e) {
+                // kept for the next run; never stops this one
+                $this->failed++;
+                $out->writeln("<error>could not put back yet (kept for the next run): $uid/" . self::WORK . "/$name: " . $e->getMessage() . '</error>');
+            }
         }
     }
 
