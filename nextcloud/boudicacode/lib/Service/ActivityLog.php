@@ -35,6 +35,8 @@ class ActivityLog {
 
     /** Reads made while the app packs a project itself are covered by one summary event. */
     private static int $readsSuppressed = 0;
+    /** Origin of writes the app makes itself on the server (withOrigin), over any request header. */
+    private static ?string $originOverride = null;
 
     public function __construct(
         private IDBConnection $db,
@@ -56,12 +58,26 @@ class ActivityLog {
         }
     }
 
+    /** Runs $fn with the app's own server-side writes marked as $origin (e.g. 'app'). */
+    public static function withOrigin(string $origin, callable $fn) {
+        $before = self::$originOverride;
+        self::$originOverride = $origin;
+        try {
+            return $fn();
+        } finally {
+            self::$originOverride = $before;
+        }
+    }
+
     public static function readsSuppressed(): bool {
         return self::$readsSuppressed > 0;
     }
 
     /** Where a write says it came from: X-Boudica-Origin from Boudica Code, else "other" (Files app, desktop sync, ...). */
     public function origin(): string {
+        if (self::$originOverride !== null) {
+            return self::$originOverride;
+        }
         $o = strtolower(trim((string)$this->request->getHeader('X-Boudica-Origin')));
         return in_array($o, self::ORIGINS, true) ? $o : 'other';
     }

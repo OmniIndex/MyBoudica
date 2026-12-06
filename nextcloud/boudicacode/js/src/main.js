@@ -57,6 +57,18 @@
         // the PREVIOUS project's contents, because FileTree's refresh
         // listener was registered — and therefore fired — before this one.
         bus.on(EVENTS.PROJECT_SELECTED, (e) => davClient.setProjectRoot(e.detail.projectRoot));
+        // Activity log (2026-12-06): opening a project is recorded on the
+        // server (project_open). A renamed project is not a new opening.
+        bus.on(EVENTS.PROJECT_SELECTED, (e) => {
+            const path = e.detail.projectRoot;
+            if (!path || e.detail.renamed) return;
+            const url = (global.OC && OC.generateUrl) ? OC.generateUrl('/apps/boudicacode/project-opened') : '/apps/boudicacode/project-opened';
+            fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', requesttoken: (global.OC && OC.requestToken) || '' },
+                body: JSON.stringify({ path }),
+            }).catch(() => {});   // the log never gets in the way of working
+        });
 
         const fileTree = new FileTree(root.querySelector('[data-role="files"]'), davClient);
         const editorPanel = new EditorPanel(root.querySelector('[data-role="editor"]'), davClient);

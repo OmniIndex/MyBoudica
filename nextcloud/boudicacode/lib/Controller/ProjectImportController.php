@@ -114,6 +114,32 @@ class ProjectImportController extends Controller {
         return new JSONResponse(['projects' => $found]);
     }
 
+    // -------------------------------------------------------- project opened
+
+    /**
+     * Boudica Code opened a project (picked in the project bar, created,
+     * imported, or restored on page load): one project_open row, so the
+     * activity log shows when someone started working in it.
+     *
+     * @NoAdminRequired
+     */
+    public function opened(string $path = ''): JSONResponse {
+        $home = $this->home();
+        if ($home === null) {
+            return $this->fail('Not signed in.', 401);
+        }
+        $path = trim(str_replace('\\', '/', $path), '/');
+        if ($path === '' || !$this->safeRelative($path) || !$home->nodeExists($path)) {
+            return $this->fail('No such project.', 404);
+        }
+        $folder = $home->get($path);
+        if (!($folder instanceof Folder) || !$folder->nodeExists(self::PROJECT_FILE)) {
+            return $this->fail('That folder is not a project.', 404);
+        }
+        $this->activity->record('project_open', ['project' => $path, 'detail' => ['origin' => 'person']]);
+        return new JSONResponse(['ok' => true]);
+    }
+
     // ----------------------------------------------------------- open folder
 
     /**
@@ -603,6 +629,10 @@ class ProjectImportController extends Controller {
     }
 
     private function writeConfig(Folder $folder, array $config): void {
+        ActivityLog::withOrigin('app', fn () => $this->putConfig($folder, $config));
+    }
+
+    private function putConfig(Folder $folder, array $config): void {
         $json = json_encode($config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n";
         if ($folder->nodeExists(self::PROJECT_FILE)) {
             $node = $folder->get(self::PROJECT_FILE);

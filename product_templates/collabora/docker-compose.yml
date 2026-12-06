@@ -73,6 +73,10 @@ services:
       - ../../nextcloud/boudicaai:/var/www/html/custom_apps/boudicaai
       - ../../nextcloud/boudicaagent:/var/www/html/custom_apps/boudicaagent
       - ../../nextcloud/boudicacode:/var/www/html/custom_apps/boudicacode
+      - ../../nextcloud/boudicacrypt:/var/www/html/custom_apps/boudicacrypt
+      # Boudica key service socket for file encryption (2026-12-06): only THIS
+      # Nextcloud's folder (<keys socket dir>/<instance>), never the whole dir.
+      - ${BOUDICA_KEYS_INSTANCE_DIR:-./keys_socket}:/var/run/boudica/keys
       - ../../nextcloud/boudicadashboard:/var/www/html/custom_apps/boudicadashboard
       # janus-pp-rec's output (boudicaai's JanusRecordingMonitor.php scans
       # this path) - shared with the janus service below.
@@ -125,6 +129,10 @@ services:
       - ../../nextcloud/boudicaai:/var/www/html/custom_apps/boudicaai
       - ../../nextcloud/boudicaagent:/var/www/html/custom_apps/boudicaagent
       - ../../nextcloud/boudicacode:/var/www/html/custom_apps/boudicacode
+      - ../../nextcloud/boudicacrypt:/var/www/html/custom_apps/boudicacrypt
+      # Boudica key service socket for file encryption (2026-12-06): only THIS
+      # Nextcloud's folder (<keys socket dir>/<instance>), never the whole dir.
+      - ${BOUDICA_KEYS_INSTANCE_DIR:-./keys_socket}:/var/run/boudica/keys
       - ../../nextcloud/boudicadashboard:/var/www/html/custom_apps/boudicadashboard
       # JanusTranscribeJob (boudicaai background job, runs via this
       # container's cron.php loop) needs the same recordings mount the

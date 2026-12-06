@@ -185,7 +185,7 @@
             } catch (err) {
                 // non-fatal, see setProjectRoot's identical catch
             }
-            bus.emit(EVENTS.PROJECT_SELECTED, { projectRoot: newPath });
+            bus.emit(EVENTS.PROJECT_SELECTED, { projectRoot: newPath, renamed: true });
         },
 
         updateFileContent(path, content) {

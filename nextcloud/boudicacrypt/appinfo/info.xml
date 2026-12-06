@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+    <id>boudicacrypt</id>
+    <name>Boudica file encryption</name>
+    <summary>Server-side encryption with keys held by the Boudica key service, never by Nextcloud.</summary>
+    <description><![CDATA[
+An encryption module for Nextcloud's server-side encryption. Each file has
+its own key; Nextcloud stores that key only locked by an organisation key
+that lives in the Boudica key service (a separate container), reached over
+a Unix socket that only this Nextcloud has. A copy of this Nextcloud's
+data, config or database cannot be read without that service.
+
+While the key service cannot be reached, encrypted files cannot be opened
+or saved. DANGER: never disable this app while files are encrypted with it
+(occ encryption:decrypt-all first).
+    ]]></description>
+    <version>0.1.0</version>
+    <licence>agpl</licence>
+    <author>OmniIndex</author>
+    <namespace>BoudicaCrypt</namespace>
+    <category>security</category>
+    <types>
+        <filesystem/>
+    </types>
+    <dependencies>
+        <nextcloud min-version="30" max-version="34"/>
+    </dependencies>
+    <commands>
+        <command>OCA\BoudicaCrypt\Command\Status</command>
+        <command>OCA\BoudicaCrypt\Command\Convert</command>
+        <command>OCA\BoudicaCrypt\Command\Rewrap</command>
+    </commands>
+</info>

@@ -29,11 +29,19 @@ use Psr\Log\LoggerInterface;
  * stay in Boudica's prompt log, linked by those ids, not copied here.
  * Every row has the file's sha256 (files up to HASH_MAX) so a file found
  * elsewhere can be traced back.
+ *
+ * Whole projects (2026-12-06): renaming/moving or deleting a project folder
+ * is project_rename / project_delete, also when it happens to a folder
+ * above the project (each project inside is named). Reads of the project
+ * file itself are not downloads: it only holds name, stack and id, and the
+ * app reads it every time it lists or opens projects. Opening a project in
+ * Boudica Code is recorded by ProjectImportController::opened().
  */
 class FileActivityListener implements IEventListener {
 
     private const PROJECT_FILE = '.boudica_project.json';
     private const HASH_MAX = 64 * 1024 * 1024;
+    private const PROJECTS_MAX = 200;
 
     /** folder path -> project folder path|null, for this request */
     private static array $projectOf = [];
@@ -51,7 +59,7 @@ class FileActivityListener implements IEventListener {
     public function handle(Event $event): void {
         try {
             if ($event instanceof BeforeNodeReadEvent) {
-                if (!ActivityLog::readsSuppressed()) {
+                if (!ActivityLog::readsSuppressed() && $event->getNode()->getName() !== self::PROJECT_FILE) {
                     $this->fileEvent('file_download', $event->getNode(), false);
                 }
             } elseif ($event instanceof NodeCreatedEvent) {
@@ -69,9 +77,9 @@ class FileActivityListener implements IEventListener {
                 unset(self::$created[$node->getPath()]);
                 $this->fileEvent($kind, $node, true);
             } elseif ($event instanceof BeforeNodeDeletedEvent) {
-                $this->fileEvent('file_delete', $event->getNode(), true);
+                $this->deleteEvent($event->getNode());
             } elseif ($event instanceof NodeRenamedEvent) {
-                $this->moveEvent('file_rename', $event->getSource(), $event->getTarget());
+                $this->renameEvent($event->getSource(), $event->getTarget());
             } elseif ($event instanceof NodeCopiedEvent) {
                 self::$copied[$event->getTarget()->getPath()] = true;
                 $this->moveEvent('file_copy', $event->getSource(), $event->getTarget());
@@ -106,6 +114,79 @@ class FileActivityListener implements IEventListener {
             'sha256' => $node instanceof File ? $this->hash($node) : null,
             'detail' => $detail,
         ]);
+    }
+
+    private function deleteEvent(Node $node): void {
+        if (!($node instanceof Folder)) {
+            $this->fileEvent('file_delete', $node, true);
+            return;
+        }
+        $where = $this->locate($node);
+        if ($where !== null && $where[1] !== '') {
+            $this->fileEvent('file_delete', $node, true);      // a folder inside a project
+            return;
+        }
+        // The project folder itself, or a folder holding projects.
+        $projects = $where !== null ? [$node] : $this->projectsUnder($node);
+        foreach ($projects as $project) {
+            $this->log->record('project_delete', [
+                'project' => $this->home($project->getPath()),
+                'bytes' => $this->size($project),
+                'detail' => array_filter([
+                    'type' => 'folder',
+                    'origin' => $this->log->origin(),
+                    'with_folder' => $project === $node ? null : $this->home($node->getPath()),
+                ], fn($v) => $v !== null),
+            ]);
+        }
+    }
+
+    private function renameEvent(Node $source, Node $target): void {
+        if (!($target instanceof Folder)) {
+            $this->moveEvent('file_rename', $source, $target);
+            return;
+        }
+        $to = $this->locate($target);
+        if ($to !== null && $to[1] !== '') {
+            $this->moveEvent('file_rename', $source, $target);  // a folder moved within/into a project
+            return;
+        }
+        // The project folder itself, or a folder holding projects; the
+        // source no longer exists, so its old paths come from its path.
+        $oldBase = $this->home($source->getPath());
+        $newBase = $this->home($target->getPath());
+        $projects = $to !== null ? [$target] : $this->projectsUnder($target);
+        foreach ($projects as $project) {
+            $now = $this->home($project->getPath());
+            $before = $oldBase . substr($now, strlen($newBase));
+            $this->log->record('project_rename', [
+                'project' => $now,
+                'bytes' => $this->size($project),
+                'detail' => array_filter([
+                    'type' => 'folder',
+                    'origin' => $this->log->origin(),
+                    'from' => $before,
+                    'with_folder' => $project === $target ? null : $oldBase,
+                ], fn($v) => $v !== null),
+            ]);
+        }
+    }
+
+    /** Project folders inside $folder (any depth, at most PROJECTS_MAX), from the file cache. */
+    private function projectsUnder(Folder $folder): array {
+        if (!preg_match('#^/[^/]+/files/#', $folder->getPath())) {
+            return [];
+        }
+        $out = [];
+        foreach ($folder->search(self::PROJECT_FILE) as $node) {
+            if ($node instanceof File && $node->getName() === self::PROJECT_FILE) {
+                $out[] = $node->getParent();
+                if (count($out) >= self::PROJECTS_MAX) {
+                    break;
+                }
+            }
+        }
+        return $out;
     }
 
     private function moveEvent(string $kind, Node $source, Node $target): void {

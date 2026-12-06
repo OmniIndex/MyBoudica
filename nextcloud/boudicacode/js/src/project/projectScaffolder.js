@@ -275,7 +275,10 @@ public class App {
             plan.files['README.md'] = readmeFor(projectName, stack);
         }
 
-        plan.files['.boudica_project.json'] = JSON.stringify(
+        // The project file goes FIRST (2026-12-06): a folder only counts as a
+        // project once it holds this file, so the activity log records each
+        // file written after it and none written before it.
+        const projectFile = JSON.stringify(
             {
                 name: projectName,
                 stack,
@@ -285,6 +288,7 @@ public class App {
             null,
             2
         );
+        plan.files = Object.assign({ '.boudica_project.json': projectFile }, plan.files);
 
         return plan;
     }
