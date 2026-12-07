@@ -1,0 +1,116 @@
+/* Boudica Pod (2026-12-07). Nextcloud theme variables, so it follows light/dark; same look as Boudica Narrate. */
+#bp-root { max-width: 1300px; margin: 0 auto; padding: 24px 32px 64px; color: var(--color-main-text); }
+#bp-root .hidden { display: none !important; }
+#bp-root h1 { font-size: 26px; font-weight: 600; margin: 6px 0 4px; }
+#bp-root h2 { font-size: 18px; font-weight: 600; margin: 0 0 10px; }
+.bp-muted { color: var(--color-text-maxcontrast); }
+.bp-small { font-size: 12px; }
+.bp-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
+.bp-head-actions, .bp-actions, .bp-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bp-row { justify-content: space-between; }
+
+.bp-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; min-height: 34px; border-radius: var(--border-radius-element, 8px);
+  border: 1px solid var(--color-border-dark); background: var(--color-main-background); color: var(--color-main-text);
+  cursor: pointer; font-weight: 500; text-decoration: none; }
+.bp-btn:hover:not(:disabled) { background: var(--color-background-hover); }
+.bp-btn:disabled { opacity: .55; cursor: default; }
+.bp-primary { background: var(--color-primary-element); border-color: var(--color-primary-element); color: var(--color-primary-element-text); }
+.bp-primary:hover:not(:disabled) { background: var(--color-primary-element-hover); }
+.bp-danger { color: var(--color-error-text, var(--color-error)); }
+.bp-link { color: var(--color-primary-element); text-decoration: underline; cursor: pointer; }
+.bp-back { margin-bottom: 6px; }
+.bp-title-input { display: block; font-size: 22px !important; font-weight: 600; width: min(640px, 80vw); margin-top: 6px !important; }
+
+.bp-error { padding: 10px 14px; margin-bottom: 16px; border-radius: 8px; border: 1px solid var(--color-error);
+  background: color-mix(in srgb, var(--color-error) 10%, transparent); }
+.bp-card { padding: 14px 16px; margin: 12px 0 16px; border-radius: 10px; border: 1px solid var(--color-border); background: var(--color-background-hover); }
+.bp-bar { height: 6px; border-radius: 3px; background: var(--color-border); overflow: hidden; margin-top: 8px; }
+.bp-bar-fill { height: 100%; width: 0; background: var(--color-primary-element); transition: width .3s; }
+
+/* list */
+.bp-list { display: flex; flex-direction: column; gap: 8px; }
+.bp-project { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px;
+  border: 1px solid var(--color-border); border-radius: 10px; }
+.bp-project-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bp-project-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-project-side { display: flex; align-items: center; gap: 8px; }
+.bp-status { font-size: 13px; color: var(--color-text-maxcontrast); margin-right: 6px; }
+.bp-status[data-status="failed"] { color: var(--color-error-text, var(--color-error)); }
+.bp-status[data-status="ready"] { color: var(--color-success-text, var(--color-success)); }
+
+/* setup */
+.bp-setup-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; align-items: start; }
+.bp-drop { border: 2px dashed var(--color-border-dark); border-radius: 12px; padding: 26px 16px; text-align: center; cursor: pointer; }
+.bp-drop.bp-over { border-color: var(--color-primary-element); background: var(--color-background-hover); }
+.bp-files { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.bp-file { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 8px 12px;
+  border: 1px solid var(--color-border); border-radius: 8px; }
+.bp-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bp-file .bp-bar { grid-column: 1 / -1; margin-top: 2px; }
+.bp-form { display: flex; flex-direction: column; gap: 6px; }
+.bp-label { font-weight: 600; margin-top: 12px; }
+.bp-choices { display: flex; gap: 8px; flex-wrap: wrap; }
+.bp-choices-col { flex-direction: column; }
+.bp-choice { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; border: 1px solid var(--color-border); border-radius: 8px; cursor: pointer; }
+.bp-choice:has(input:checked) { border-color: var(--color-primary-element); background: var(--color-background-hover); }
+.bp-choice input { margin-top: 3px; }
+.bp-choice small { display: block; color: var(--color-text-maxcontrast); }
+.bp-form select { width: 100%; max-width: 340px; }
+.bp-actions { margin-top: 16px; }
+
+/* script */
+.bp-script-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 32px; align-items: start; }
+.bp-script h3 { font-size: 16px; font-weight: 600; margin: 22px 0 8px; color: var(--color-text-maxcontrast); }
+.bp-turn { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; padding: 6px 0; line-height: 1.55; }
+.bp-who { font-weight: 700; }
+.bp-who small { display: block; font-weight: 400; color: var(--color-text-maxcontrast); }
+.bp-side { position: sticky; top: 60px; }
+.bp-change { border-top: 1px solid var(--color-border); padding: 8px 0; font-size: 13px; }
+.bp-change del { color: var(--color-text-maxcontrast); }
+.bp-change em { display: block; color: var(--color-text-maxcontrast); margin-top: 2px; }
+
+@media (max-width: 1000px) {
+  .bp-setup-grid, .bp-script-grid { grid-template-columns: 1fr; }
+  .bp-side { position: static; }
+}
+
+/* voices (2026-12-07) */
+.bp-voice-picks { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
+.bp-voice-row { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.bp-voice-role { font-weight: 600; }
+.bp-voice-row select { width: 100%; margin: 0; }
+.bp-voice-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--color-border); }
+.bp-voice-item:first-child { border-top: 0; }
+.bp-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.bp-table th, .bp-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--color-border); vertical-align: top; }
+.bp-table th { color: var(--color-text-maxcontrast); font-weight: 600; }
+.bp-modal { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; }
+.bp-modal-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, .45); }
+.bp-modal-box { position: relative; width: min(640px, 94vw); max-height: 90vh; overflow: auto; padding: 22px 24px; border-radius: 12px;
+  background: var(--color-main-background); box-shadow: 0 10px 40px rgba(0, 0, 0, .3); display: flex; flex-direction: column; gap: 6px; }
+.bp-modal-box input[type="text"], .bp-modal-box textarea { width: 100%; }
+.bp-passage { margin: 8px 0; padding: 12px 14px; border-left: 4px solid var(--color-primary-element); background: var(--color-background-hover);
+  border-radius: 6px; font-size: 16px; line-height: 1.6; }
+.bp-consent { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px; line-height: 1.45; }
+.bp-consent input { margin-top: 4px; }
+.bp-player { width: 100%; margin-top: 10px; }
+
+/* line tools (script view) */
+.bp-line-tools { display: flex; gap: 6px; align-items: center; margin-top: 2px; opacity: .55; }
+.bp-turn:hover .bp-line-tools, .bp-line-tools:focus-within { opacity: 1; }
+.bp-mini { border: 0; background: none; padding: 0 4px; min-height: 0; font-size: 12px; color: var(--color-primary-element); cursor: pointer; }
+.bp-mini:disabled { color: var(--color-text-maxcontrast); cursor: default; }
+.bp-tag { font-size: 11px; color: var(--color-warning-text, var(--color-warning)); }
+.bp-edit { width: 100%; font: inherit; }
+/* fixes after the 2026-12-07 browser test: long cells wrap inside their card;
+   no sideways scroll in the voice form; line tools stay light (Nextcloud's
+   own button style otherwise wins) */
+.bp-card { min-width: 0; overflow-x: auto; }
+.bp-table td { overflow-wrap: anywhere; }
+.bp-modal-box { overflow-x: hidden; }
+.bp-modal-box *, .bp-modal-box { box-sizing: border-box; }
+#bp-root .bp-mini { background: none !important; border: 0 !important; min-height: 0 !important; height: auto !important;
+  padding: 2px 6px !important; margin: 0 !important; font-weight: 500; }
+.bp-table { table-layout: fixed; }
+.bp-table th:nth-child(1) { width: 18%; } .bp-table th:nth-child(4) { width: 9%; } .bp-table th:nth-child(5) { width: 22%; }
+#bp-root .bp-table td, #bp-root .bp-table th { white-space: normal !important; overflow-wrap: anywhere; word-break: break-word; }

@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+    <id>boudicapod</id>
+    <name>Boudica Pod</name>
+    <summary>A podcast-style discussion about your own files, written on your own server.</summary>
+    <description><![CDATA[
+Upload documents and images - PDF, Word, PowerPoint, text, photos, charts -
+choose how long, how many presenters and what style (chatty, formal,
+explainer or debate), and Boudica writes a discussion about them for the
+Boudica Podcast. Every statement in the script is checked against your files
+before it is kept; the script shows what the check changed.
+
+Everything runs on your own Boudica server. Voices and the finished audio
+come in the next version.
+    ]]></description>
+    <version>0.2.4</version>
+    <licence>agpl</licence>
+    <author>OmniIndex</author>
+    <namespace>BoudicaPod</namespace>
+    <category>multimedia</category>
+    <bugs>https://omniindex.io</bugs>
+
+    <dependencies>
+        <nextcloud min-version="27" max-version="34"/>
+    </dependencies>
+
+    <navigations>
+        <navigation>
+            <name>Boudica Pod</name>
+            <route>boudicapod.page.index</route>
+            <icon>app.svg</icon>
+            <order>14</order>
+        </navigation>
+    </navigations>
+</info>
