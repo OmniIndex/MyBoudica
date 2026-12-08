@@ -211,7 +211,7 @@ class TranscriptCleanupService {
      * failed for any reason — callers should fall back to the raw
      * transcript on null, not treat it as a hard error.
      */
-    public function cleanupTranscript(string $rawTranscript, int $callRowId): ?string {
+    public function cleanupTranscript(string $rawTranscript, int $callRowId, bool $namedSpeakers = false): ?string {
         $apiKey = $this->config->getAppValue('boudicaai', 'api_key', '');
         $endpoint = $this->config->getAppValue('boudicaai', 'api_endpoint', '');
         $userId = $this->config->getAppValue('boudicaai', 'user_id', '');
@@ -251,9 +251,29 @@ class TranscriptCleanupService {
         // "[Response incomplete: generation ran out of budget while
         // reasoning. Please retry.]"), and this exact phrasing reliably
         // suppresses that in the live chat UI.
+        // Named transcripts (SpeakerAttribution, 2026-12-08): each line is
+        // "Name: text", the name taken from the call system, so action items
+        // can name their owner. Same no-double-quote rule as above, and the
+        // transcript's own double quotes are turned into single ones for the
+        // same reason (Whisper output can contain them).
+        $rawTranscript = str_replace('"', "'", $rawTranscript);
+        $speakerNote = $namedSpeakers
+            ? "Each line of the transcript starts with the name of the person speaking, "
+              . "then a colon. These names come from the call system and are reliable. "
+              . "Unknown speaker means the system could not tell who was speaking. "
+            : '';
+        $actionItems = $namedSpeakers
+            ? "- Name: the task, plus the deadline if one was said. The name is the person "
+              . "who will do the task - usually the speaker who offered to do it, or the "
+              . "person a speaker asked to do it. Only use names of speakers in the "
+              . "transcript or names actually said in it. If nobody clearly took the task "
+              . "on, write Unassigned: and then the task.\n\n"
+            : "- Any follow-up tasks mentioned, naming who's responsible if that's "
+              . "clear from the transcript.\n\n";
+
         $prompt = "No Memory. Keep your reasoning to a minimum. The following is a "
             . "raw, auto-generated transcript of a "
-            . "phone/video call. Produce a clear, well-organized summary for the "
+            . "phone/video call. " . $speakerNote . "Produce a clear, well-organized summary for the "
             . "participants — something someone can skim in under a minute, not a "
             . "verbatim cleanup. Only include what is explicitly present in the "
             . "transcript; never invent names, people, decisions, or events that "
@@ -274,8 +294,7 @@ class TranscriptCleanupService {
             . "DECISIONS\n"
             . "- Any concrete decisions that were made.\n\n"
             . "ACTION ITEMS\n"
-            . "- Any follow-up tasks mentioned, naming who's responsible if that's "
-            . "clear from the transcript.\n\n"
+            . $actionItems
             . "Do not use markdown symbols like ** or #.\n\n"
             . "Raw transcript:\n\n{$rawTranscript}";
 

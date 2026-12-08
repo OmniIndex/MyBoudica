@@ -40,6 +40,7 @@ Boudica Torc solves this industry wide challenge with truly Sovereign AI.]]></de
 	<commands>
         <command>OCA\BoudicaAi\Command\TranscribeCallsCommand</command>
         <command>OCA\BoudicaAi\Command\JanusTranscriptionCommand</command>
+        <command>OCA\BoudicaAi\Command\CallSpeakersCommand</command>
 	</commands>
 	<background-jobs>
 		<job>OCA\BoudicaAi\BackgroundJob\DigestPollJob</job>

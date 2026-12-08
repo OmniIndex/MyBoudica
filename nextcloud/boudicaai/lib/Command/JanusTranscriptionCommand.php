@@ -12,6 +12,9 @@ use OCA\BoudicaAi\Service\TranscriptionService;
 use OCA\BoudicaAi\Service\TranscriptEmailService;
 use OCA\BoudicaAi\Service\CallParticipantService;
 use OCA\BoudicaAi\Service\TranscriptCleanupService;
+use OCA\BoudicaAi\Service\CallSpeakerMap;
+use OCA\BoudicaAi\Service\SpeakerAttribution;
+use OCA\BoudicaAi\Service\ActionItems;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -92,6 +95,8 @@ class JanusTranscriptionCommand extends Command {
     private TranscriptEmailService $emailService;
     private CallParticipantService $participantService;
     private TranscriptCleanupService $cleanupService;
+    private CallSpeakerMap $speakerMap;
+    private SpeakerAttribution $attribution;
 
     public function __construct(
         IConfig $config,
@@ -100,7 +105,9 @@ class JanusTranscriptionCommand extends Command {
         TranscriptionService $transcriptionService,
         TranscriptEmailService $emailService,
         CallParticipantService $participantService,
-        TranscriptCleanupService $cleanupService
+        TranscriptCleanupService $cleanupService,
+        CallSpeakerMap $speakerMap,
+        SpeakerAttribution $attribution
     ) {
         parent::__construct();
         $this->config = $config;
@@ -110,6 +117,8 @@ class JanusTranscriptionCommand extends Command {
         $this->emailService = $emailService;
         $this->participantService = $participantService;
         $this->cleanupService = $cleanupService;
+        $this->speakerMap = $speakerMap;
+        $this->attribution = $attribution;
     }
 
     protected function configure(): void {
@@ -263,11 +272,15 @@ class JanusTranscriptionCommand extends Command {
     private function processCallGroup(int $rowId, array $mjrFiles, OutputInterface $output): string {
         $extractor = new MjrAudioExtractor($this->logger, $this->config);
         $wavFiles = [];
+        $startMicros = [];   // parallel to $wavFiles: when each track started
+        $wavSources = [];    // parallel to $wavFiles: the .mjr it came from
         $extractionErrors = [];
 
         foreach ($mjrFiles as $mjrFile) {
             try {
                 $wavFiles[] = $extractor->extractAudio($mjrFile);
+                $startMicros[] = $this->extractMicrosecondTimestamp(basename($mjrFile));
+                $wavSources[] = $mjrFile;
             } catch (\Throwable $e) {
                 $extractionErrors[] = basename($mjrFile) . ': ' . $e->getMessage();
                 $this->logger->warning('Boudica: failed to extract one participant track (continuing with others): ' . $e->getMessage());
@@ -280,20 +293,43 @@ class JanusTranscriptionCommand extends Command {
             return self::RESULT_FAILED;
         }
 
+        // Who each track belongs to (CallSpeakerMap). Never fails a call:
+        // with no names the transcript is labelled Unknown speaker or, if
+        // timed transcription fails, produced the old unnamed way.
+        $named = [];
+        try {
+            $named = $this->reportSpeakers($rowId, $mjrFiles, $output);
+        } catch (\Throwable $e) {
+            $this->logger->warning("Boudica: speaker matching failed for call row {$rowId}: " . $e->getMessage());
+        }
+
         if (!empty($extractionErrors)) {
             $output->writeln('<info>Note: ' . count($extractionErrors) . ' track(s) failed to extract and were excluded from the mix</info>');
         }
 
         $mixedFile = null;
         try {
-            $mixedFile = $extractor->mixAudioFiles($wavFiles);
+            $mixedFile = $extractor->mixAudioFiles($wavFiles, $startMicros);
 
             if (!$this->transcriptionService->isServiceAvailable()) {
                 $output->writeln('<error>Transcription service unavailable</error>');
                 return self::RESULT_FAILED;
             }
 
-            $rawTranscript = $this->transcriptionService->transcribeFile($mixedFile);
+            // Timed segments of the mix, each labelled with the person whose
+            // own track is loudest during it (SpeakerAttribution). Falls back
+            // to the old plain transcript if anything in this goes wrong.
+            $rawTranscript = null;
+            $namedSpeakers = false;
+            try {
+                [$rawTranscript, $namedSpeakers] = $this->namedTranscript($mixedFile, $wavFiles, $startMicros, $wavSources, $named, $output);
+            } catch (\Throwable $e) {
+                $this->logger->warning("Boudica: named transcript failed for call row {$rowId}, using plain transcript: " . $e->getMessage());
+            }
+            if ($rawTranscript === null || $rawTranscript === '') {
+                $rawTranscript = $this->transcriptionService->transcribeFile($mixedFile);
+                $namedSpeakers = false;
+            }
 
             if (!$rawTranscript) {
                 $this->logger->error("Boudica: transcribeFile() returned empty for call row {$rowId} — no exception thrown, but no transcript produced either");
@@ -303,7 +339,7 @@ class JanusTranscriptionCommand extends Command {
 
             $cleaned = null;
             try {
-                $cleaned = $this->cleanupService->cleanupTranscript($rawTranscript, $rowId);
+                $cleaned = $this->cleanupService->cleanupTranscript($rawTranscript, $rowId, $namedSpeakers);
             } catch (\Throwable $e) {
                 // cleanupTranscript() is designed to fail soft and return
                 // null rather than throw — this catch is a second safety
@@ -342,6 +378,88 @@ class JanusTranscriptionCommand extends Command {
                 @unlink($mixedFile);
             }
         }
+    }
+
+    /**
+     * @return array{0: ?string, 1: bool} transcript with "Name: text" lines
+     *         (null if Whisper gave no segments), and whether any line
+     *         carries a real person's name
+     */
+    private function namedTranscript(string $mixedFile, array $wavFiles, array $startMicros, array $wavSources, array $named, OutputInterface $output): array {
+        $result = $this->transcriptionService->transcribeFileWithSegments($mixedFile);
+        $segments = $result['segments'] ?? [];
+        if (empty($segments)) {
+            return [null, false];
+        }
+
+        // Track labels: the person's display name, else Unknown speaker
+        // (numbered only when more than one track has no name). A display
+        // name shared by two people gets the user id added.
+        $counts = [];
+        foreach ($wavSources as $src) {
+            if (isset($named[$src])) {
+                $counts[$named[$src]['display_name']] = ($counts[$named[$src]['display_name']] ?? 0) + 1;
+            }
+        }
+        $unnamed = count(array_filter($wavSources, static fn($src) => !isset($named[$src])));
+        $haveOffsets = count(array_filter($startMicros, static fn($t) => is_int($t) && $t > 0)) === count($startMicros);
+        $earliest = $haveOffsets ? min($startMicros) : 0;
+
+        $tracks = [];
+        $u = 0;
+        foreach ($wavFiles as $i => $wav) {
+            $src = $wavSources[$i];
+            if (isset($named[$src])) {
+                $label = $named[$src]['display_name'];
+                if (($counts[$label] ?? 0) > 1) {
+                    $label .= ' (' . $named[$src]['user_id'] . ')';
+                }
+            } else {
+                $u++;
+                $label = $unnamed > 1 ? SpeakerAttribution::UNKNOWN . ' ' . $u : SpeakerAttribution::UNKNOWN;
+            }
+            $tracks[] = [
+                'label' => $label,
+                'offset' => $haveOffsets ? ($startMicros[$i] - $earliest) / 1_000_000 : 0.0,
+                'levels' => count($wavFiles) > 1 ? $this->attribution->levels($wav) : [],
+            ];
+        }
+
+        $lines = $this->attribution->attribute($segments, $tracks);
+        $text = $this->attribution->format($lines);
+        $anyName = false;
+        foreach ($lines as $l) {
+            if (!str_starts_with($l['speaker'], SpeakerAttribution::UNKNOWN)) {
+                $anyName = true;
+                break;
+            }
+        }
+        $output->writeln('  named transcript: ' . count($lines) . ' segment(s), ' . ($anyName ? 'with' : 'without') . ' speaker names');
+        return [$text !== '' ? $text : null, $anyName];
+    }
+
+    private function reportSpeakers(int $rowId, array $mjrFiles, OutputInterface $output): array {
+        $qb = $this->db->getQueryBuilder();
+        $qb->select('token', 'call_started_at', 'call_ended_at')
+           ->from('boudicaai_call_transcripts')
+           ->where($qb->expr()->eq('id', $qb->createNamedParameter($rowId, \PDO::PARAM_INT)));
+        $res = $qb->executeQuery();
+        $row = $res->fetch();
+        $res->closeCursor();
+        if (!$row) {
+            return [];
+        }
+        $named = $this->speakerMap->speakersForTracks(
+            (string)$row['token'],
+            $mjrFiles,
+            (int)$row['call_started_at'],
+            $row['call_ended_at'] !== null ? (int)$row['call_ended_at'] : null
+        );
+        foreach ($mjrFiles as $f) {
+            $who = isset($named[$f]) ? $named[$f]['user_id'] . ' (' . $named[$f]['how'] . ')' : 'unknown';
+            $output->writeln('  track ' . basename($f) . ' -> ' . $who);
+        }
+        return $named;
     }
 
     /**
@@ -464,11 +582,57 @@ class JanusTranscriptionCommand extends Command {
                 return;
             }
 
+            $token = (string)($row['token'] ?? '');
+            $startedAt = (int)($row['call_started_at'] ?? time());
+            $roomName = $this->roomTitle($token);
+
+            // Personal emails (2026-12-08): when the summary's action items
+            // name at least one participant, each person gets their own
+            // email with their items at the top (ActionItems). Otherwise
+            // the single shared email below, as before.
+            $participants = [];
+            foreach ($this->participantService->getCallParticipants($transcriptId) as $p) {
+                $uid = (string)($p['participant_user_id'] ?? '');
+                if ($uid === '' || isset($participants[$uid])) {
+                    continue;
+                }
+                $participants[$uid] = [
+                    'user_id' => $uid,
+                    'display_name' => (string)($p['participant_display_name'] ?? ''),
+                    'email' => (string)($p['participant_email'] ?? ''),
+                ];
+            }
+            $split = ActionItems::assign(ActionItems::parse($transcript), array_values($participants));
+
+            if ($split['matched'] > 0) {
+                $sentTo = [];
+                foreach ($recipients as $email => $displayName) {
+                    $mine = [];
+                    foreach ($participants as $uid => $p) {
+                        if (strcasecmp($p['email'], (string)$email) === 0) {
+                            $mine = array_merge($mine, $split['mine'][$uid] ?? []);
+                        }
+                    }
+                    if ($this->emailService->sendPersonalTranscriptEmail(
+                        (string)$email, (string)$displayName, $transcript, $roomName, $startedAt,
+                        count($recipients), $mine, $split['unassigned']
+                    )) {
+                        $sentTo[$email] = $displayName;
+                    }
+                }
+                if (!empty($sentTo)) {
+                    $this->participantService->markEmailSent($transcriptId, $sentTo);
+                }
+                $this->logger->info("Boudica: sent personal summary emails for call row {$transcriptId} to "
+                    . count($sentTo) . ' of ' . count($recipients) . ' recipients (' . $split['matched'] . ' action item(s) with an owner)');
+                return;
+            }
+
             $sent = $this->emailService->sendTranscriptEmail(
                 $recipients,
                 $transcript,
-                $row['token'] ?? 'Call Recording',
-                (int)($row['call_started_at'] ?? time())
+                $roomName,
+                $startedAt
             );
 
             if ($sent) {
@@ -478,5 +642,31 @@ class JanusTranscriptionCommand extends Command {
         } catch (\Throwable $e) {
             $this->logger->error('Boudica: failed to send transcript email: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * The Talk conversation's name for the email subject, instead of its
+     * token. One-to-one conversations store the two user ids as their
+     * name, so those (and anything unreadable) become "your call".
+     */
+    private function roomTitle(string $token): string {
+        if ($token === '') {
+            return 'your call';
+        }
+        try {
+            $qb = $this->db->getQueryBuilder();
+            $qb->select('name', 'type')
+               ->from('talk_rooms')
+               ->where($qb->expr()->eq('token', $qb->createNamedParameter($token)));
+            $res = $qb->executeQuery();
+            $r = $res->fetch();
+            $res->closeCursor();
+            if ($r && (int)$r['type'] !== 1 && trim((string)$r['name']) !== '') {
+                return trim((string)$r['name']);
+            }
+        } catch (\Throwable $e) {
+            $this->logger->info('Boudica: could not read Talk room name for ' . $token . ': ' . $e->getMessage());
+        }
+        return 'your call';
     }
 }

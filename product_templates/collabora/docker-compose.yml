@@ -81,6 +81,10 @@ services:
       # janus-pp-rec's output (boudicaai's JanusRecordingMonitor.php scans
       # this path) - shared with the janus service below.
       - janus_recordings:/mnt/janus-recordings:ro
+      # Speaker map written by the signaling service (speakermap.awk): which
+      # Janus recording belongs to which Nextcloud user, for named call
+      # summaries (boudicaai CallSpeakerMap).
+      - call_speakers:/mnt/call-speakers:ro
       - ./generated/nextcloud/boudica-csp.conf:/etc/apache2/conf-available/boudica-csp.conf:ro
       - ./generated/nextcloud/zz-php2shell.ini:/usr/local/etc/php/conf.d/zz-php2shell.ini:ro
       # Prototype 2026-09-09: exposes the multiuser stack's shared RAG
@@ -141,6 +145,8 @@ services:
       # nothing to transcribe. Found while verifying the automatic
       # call-transcription flow end-to-end, 2026-09-05.
       - janus_recordings:/mnt/janus-recordings:ro
+      # Same speaker map as the nextcloud service (named call summaries).
+      - call_speakers:/mnt/call-speakers:ro
     restart: unless-stopped
 
   collabora:
@@ -240,9 +246,15 @@ services:
     build:
       context: ../../vendor/nextcloud-spreed-signaling
       dockerfile: ../../product_templates/collabora/signaling/Dockerfile
+      # speakermap.awk + its wrapper entrypoint live next to the Dockerfile,
+      # outside the vendored source context.
+      additional_contexts:
+        boudica: ./signaling
     depends_on: [janus]
     volumes:
       - ./generated/signaling/server.conf:/config/server.conf:ro
+      # Speaker map for named call summaries (read by nextcloud + cron).
+      - call_speakers:/var/lib/boudica-speakers
     # Loopback-only, always published (see the nginx service's own comment
     # below). Deliberately a distinct host-side port from the container's
     # own 8081 (set in server.conf's [http] listen) - 8081 is already taken
@@ -380,3 +392,4 @@ volumes:
   redis_data:
   nextcloud_data:
   janus_recordings:
+  call_speakers:

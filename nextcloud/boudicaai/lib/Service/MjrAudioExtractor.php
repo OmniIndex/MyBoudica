@@ -159,10 +159,13 @@ class MjrAudioExtractor {
      * @param string[] $wavFiles Paths to individual per-participant WAV files
      * @return string Path to the mixed WAV file
      */
-    public function mixAudioFiles(array $wavFiles): string {
+    public function mixAudioFiles(array $wavFiles, array $startMicros = []): string {
         if (empty($wavFiles)) {
             throw new \Exception('mixAudioFiles() called with no input files');
         }
+
+        $wavFiles = array_values($wavFiles);
+        $startMicros = array_values($startMicros);
 
         if (count($wavFiles) === 1) {
             return $wavFiles[0];
@@ -176,6 +179,32 @@ class MjrAudioExtractor {
         }
 
         $n = count($wavFiles);
+
+        // Each participant's track starts when that person started
+        // publishing (the microsecond time in Janus's file name), not when
+        // the call started. Without a delay, amix lines every track up at
+        // 0:00, so someone who joined ten minutes late is heard as if they
+        // spoke at the start, and the transcript order is wrong. Each track
+        // is delayed by how much later it started than the earliest one.
+        // Only applied when every track has a start time; otherwise the
+        // tracks are mixed as before rather than half-aligned.
+        $delayChain = '';
+        $mixInputs = '';
+        $haveOffsets = count($startMicros) === $n
+            && count(array_filter($startMicros, static fn($t) => is_int($t) && $t > 0)) === $n;
+        if ($haveOffsets) {
+            $earliest = min($startMicros);
+            $delays = [];
+            foreach ($startMicros as $i => $t) {
+                $ms = intdiv($t - $earliest, 1000);
+                $delays[] = $ms;
+                $delayChain .= "[{$i}:a]adelay=delays={$ms}:all=1[d{$i}];";
+                $mixInputs .= "[d{$i}]";
+            }
+            $this->logger->info('Mixing with start offsets (ms): ' . implode(', ', $delays));
+        } else {
+            $this->logger->info('Mixing without start offsets (start time missing for at least one track)');
+        }
         // duration=longest: keeps the full call length even if one
         // participant left early and their track is shorter than the rest —
         // otherwise amix defaults to the SHORTEST input, silently truncating
@@ -185,7 +214,7 @@ class MjrAudioExtractor {
         // of making a single active speaker sound quieter than their
         // original solo track — an acceptable trade-off for transcription
         // accuracy over listening quality.
-        $filterComplex = "amix=inputs={$n}:duration=longest:dropout_transition=0";
+        $filterComplex = $delayChain . $mixInputs . "amix=inputs={$n}:duration=longest:dropout_transition=0";
 
         $cmd = sprintf(
             'ffmpeg -y %s -filter_complex %s -ar 16000 -ac 1 %s 2>&1',
