@@ -266,8 +266,10 @@ class TranscriptCleanupService {
             ? "- Name: the task, plus the deadline if one was said. The name is the person "
               . "who will do the task - usually the speaker who offered to do it, or the "
               . "person a speaker asked to do it. Only use names of speakers in the "
-              . "transcript or names actually said in it. If nobody clearly took the task "
-              . "on, write Unassigned: and then the task.\n\n"
+              . "transcript or names actually said in it. If the task says who will do it, "
+              . "that person's name goes before the colon, never inside the task. If nobody "
+              . "clearly took the task on, write Unassigned: and then the task, which then "
+              . "must not name who will do it.\n\n"
             : "- Any follow-up tasks mentioned, naming who's responsible if that's "
               . "clear from the transcript.\n\n";
 

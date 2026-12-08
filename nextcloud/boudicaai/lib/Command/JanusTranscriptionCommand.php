@@ -593,10 +593,13 @@ class JanusTranscriptionCommand extends Command {
             $startedAt = (int)($row['call_started_at'] ?? time());
             $roomName = $this->roomTitle($token);
 
-            // Personal emails (2026-12-08): when the summary's action items
-            // name at least one participant, each person gets their own
-            // email with their items at the top (ActionItems). Otherwise
-            // the single shared email below, as before.
+            // Personal emails (2026-12-08): when the speakers were named, or
+            // the summary's action items name at least one participant, each
+            // person gets their own email with their items at the top
+            // (ActionItems), "No action items for you" when they have none.
+            // Only calls where nobody could be named get the single shared
+            // email below, as before. (Row 48: named call, only task filed
+            // as Unassigned -> fell back to the shared email; looked broken.)
             $participants = [];
             foreach ($this->participantService->getCallParticipants($transcriptId) as $p) {
                 $uid = (string)($p['participant_user_id'] ?? '');
@@ -611,7 +614,7 @@ class JanusTranscriptionCommand extends Command {
             }
             $split = ActionItems::assign(ActionItems::parse($transcript), array_values($participants), $labelUsers);
 
-            if ($split['matched'] > 0) {
+            if ($split['matched'] > 0 || !empty($labelUsers)) {
                 $sentTo = [];
                 foreach ($recipients as $email => $displayName) {
                     $mine = [];
