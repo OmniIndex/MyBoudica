@@ -321,14 +321,16 @@ class JanusTranscriptionCommand extends Command {
             // to the old plain transcript if anything in this goes wrong.
             $rawTranscript = null;
             $namedSpeakers = false;
+            $labelUsers = [];   // speaker label => user id, for the emails
             try {
-                [$rawTranscript, $namedSpeakers] = $this->namedTranscript($mixedFile, $wavFiles, $startMicros, $wavSources, $named, $output);
+                [$rawTranscript, $namedSpeakers, $labelUsers] = $this->namedTranscript($mixedFile, $wavFiles, $startMicros, $wavSources, $named, $output);
             } catch (\Throwable $e) {
                 $this->logger->warning("Boudica: named transcript failed for call row {$rowId}, using plain transcript: " . $e->getMessage());
             }
             if ($rawTranscript === null || $rawTranscript === '') {
                 $rawTranscript = $this->transcriptionService->transcribeFile($mixedFile);
                 $namedSpeakers = false;
+                $labelUsers = [];
             }
 
             if (!$rawTranscript) {
@@ -355,7 +357,7 @@ class JanusTranscriptionCommand extends Command {
             }
 
             $this->finalizeTranscript($rowId, $finalTranscript, $rawTranscript, $mjrFiles);
-            $this->sendTranscriptEmail($rowId, $finalTranscript);
+            $this->sendTranscriptEmail($rowId, $finalTranscript, $labelUsers);
 
             $output->writeln(
                 '<info>✓ Successfully transcribed (' . count($wavFiles) . ' track(s) mixed)'
@@ -381,15 +383,18 @@ class JanusTranscriptionCommand extends Command {
     }
 
     /**
-     * @return array{0: ?string, 1: bool} transcript with "Name: text" lines
-     *         (null if Whisper gave no segments), and whether any line
-     *         carries a real person's name
+     * @return array{0: ?string, 1: bool, 2: array<string,string>} transcript
+     *         with "Name: text" lines (null if Whisper gave no segments),
+     *         whether any line carries a real person's name, and each
+     *         speaker label's user id (so an action item owned by a speaker
+     *         reaches exactly that person, even when someone else in the
+     *         conversation has the same display name)
      */
     private function namedTranscript(string $mixedFile, array $wavFiles, array $startMicros, array $wavSources, array $named, OutputInterface $output): array {
         $result = $this->transcriptionService->transcribeFileWithSegments($mixedFile);
         $segments = $result['segments'] ?? [];
         if (empty($segments)) {
-            return [null, false];
+            return [null, false, []];
         }
 
         // Track labels: the person's display name, else Unknown speaker
@@ -406,6 +411,7 @@ class JanusTranscriptionCommand extends Command {
         $earliest = $haveOffsets ? min($startMicros) : 0;
 
         $tracks = [];
+        $labelUsers = [];
         $u = 0;
         foreach ($wavFiles as $i => $wav) {
             $src = $wavSources[$i];
@@ -414,6 +420,7 @@ class JanusTranscriptionCommand extends Command {
                 if (($counts[$label] ?? 0) > 1) {
                     $label .= ' (' . $named[$src]['user_id'] . ')';
                 }
+                $labelUsers[$label] = $named[$src]['user_id'];
             } else {
                 $u++;
                 $label = $unnamed > 1 ? SpeakerAttribution::UNKNOWN . ' ' . $u : SpeakerAttribution::UNKNOWN;
@@ -435,7 +442,7 @@ class JanusTranscriptionCommand extends Command {
             }
         }
         $output->writeln('  named transcript: ' . count($lines) . ' segment(s), ' . ($anyName ? 'with' : 'without') . ' speaker names');
-        return [$text !== '' ? $text : null, $anyName];
+        return [$text !== '' ? $text : null, $anyName, $labelUsers];
     }
 
     private function reportSpeakers(int $rowId, array $mjrFiles, OutputInterface $output): array {
@@ -561,7 +568,7 @@ class JanusTranscriptionCommand extends Command {
      * TalkBotInvokeListener elsewhere) rather than re-deriving participants
      * from the room here.
      */
-    private function sendTranscriptEmail(int $transcriptId, string $transcript): void {
+    private function sendTranscriptEmail(int $transcriptId, string $transcript, array $labelUsers = []): void {
         try {
             $qb = $this->db->getQueryBuilder();
             $qb->select('token', 'call_started_at')
@@ -602,7 +609,7 @@ class JanusTranscriptionCommand extends Command {
                     'email' => (string)($p['participant_email'] ?? ''),
                 ];
             }
-            $split = ActionItems::assign(ActionItems::parse($transcript), array_values($participants));
+            $split = ActionItems::assign(ActionItems::parse($transcript), array_values($participants), $labelUsers);
 
             if ($split['matched'] > 0) {
                 $sentTo = [];

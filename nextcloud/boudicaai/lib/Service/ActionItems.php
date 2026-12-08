@@ -16,6 +16,12 @@ namespace OCA\BoudicaAi\Service;
  * (TranscriptCleanupService's named prompt).
  *
  * An owner is matched to a participant only when it is certain:
+ *   - a speaker label from the named transcript, whose user id is known
+ *     from the call system ($speakers; first name alone if exactly one
+ *     speaker has it) - this wins even when another person in the
+ *     conversation has the same display name (seen on ts-1 12-08: two
+ *     accounts both called Simon Bain, so the speaker's own item went
+ *     unassigned), or
  *   - the participant's display name (case and spacing ignored), or
  *   - "Display name (user id)" as SpeakerAttribution writes it when two
  *     people share a display name, or
@@ -72,11 +78,29 @@ class ActionItems {
      *
      * @param array $items        from parse()
      * @param array $participants [['user_id'=>..., 'display_name'=>..., 'email'=>...], ...]
+     * @param array $speakers     speaker label => user id, from the named transcript
      * @return array{mine: array<string, string[]>, unassigned: string[], matched: int}
      *         mine is keyed by user id; unassigned holds items with no owner
      *         or an owner that matches nobody (shown with the owner text)
      */
-    public static function assign(array $items, array $participants): array {
+    public static function assign(array $items, array $participants, array $speakers = []): array {
+        $known = [];
+        $knownFirst = [];
+        foreach ($participants as $p) {
+            $known[(string)$p['user_id']] = true;
+        }
+        $bySpeaker = [];
+        foreach ($speakers as $label => $uid) {
+            $uid = (string)$uid;
+            if (!isset($known[$uid])) {
+                continue;   // no email address for them; fall through to the usual rules
+            }
+            $bySpeaker[self::norm((string)$label)] = $uid;
+            $first = self::norm(preg_split('/\s+/', trim((string)$label))[0] ?? '');
+            if ($first !== '') {
+                $knownFirst[$first][$uid] = true;
+            }
+        }
         $byFull = [];
         $byFirst = [];
         $byId = [];
@@ -100,7 +124,12 @@ class ActionItems {
             $uid = null;
             if ($it['owner'] !== null) {
                 $o = $it['owner'];
-                if (preg_match('/\(([^()]+)\)\s*$/', $o, $m) && isset($byId[self::norm($m[1])])) {
+                $no = self::norm($o);
+                if (isset($bySpeaker[$no])) {
+                    $uid = $bySpeaker[$no];
+                } elseif (!str_contains(trim($o), ' ') && count($knownFirst[$no] ?? []) === 1) {
+                    $uid = array_key_first($knownFirst[$no]);
+                } elseif (preg_match('/\(([^()]+)\)\s*$/', $o, $m) && isset($byId[self::norm($m[1])])) {
                     $uid = $byId[self::norm($m[1])];
                 } elseif (count($byFull[self::norm($o)] ?? []) === 1) {
                     $uid = $byFull[self::norm($o)][0];
