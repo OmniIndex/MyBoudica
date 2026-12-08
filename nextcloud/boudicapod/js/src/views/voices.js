@@ -1,8 +1,9 @@
 /**
  * views/voices.js (2026-12-07): my voice (record with consent, name, who may
  * use it, with or without my name; change; withdraw), where my voices were
- * used, voices shared with me, house voices (platform admins add them with the
- * speaker present). The server keeps every consent text and checks that the
+ * used, voices shared with me, house voices (added with the speaker present:
+ * for my organisation by its admins, for everyone on the server by platform
+ * admins; 2026-12-08 domain house voices). The server keeps every consent text and checks that the
  * recording reads the passage (narrate_server.py, "voices" section).
  */
 (function (global) {
@@ -23,7 +24,7 @@
     }
 
     function shareText(v) {
-        if (v.kind === 'house') return 'Everyone on this server';
+        if (v.kind === 'house') return v.share === 'all' ? 'Everyone on this server' : `Everyone at @${v.org}`;
         if (v.share === 'people') return 'Shared with ' + v.share_with.join(', ');
         return B.Pod.SHARES[v.share] || v.share;
     }
@@ -113,17 +114,17 @@
 
         const house = $('bpHouse');
         house.innerHTML = '';
-        $('bpHouseAddBtn').classList.toggle('hidden', !info.is_admin);
+        $('bpHouseAddBtn').classList.toggle('hidden', !info.can_add_house);
         info.house.concat(info.builtin).forEach((v) => {
             const r = el('div', 'bp-voice-item');
             const t = el('div');
             t.appendChild(el('strong', '', v.ref === 'boudica' ? 'Boudica' : v.name));
             t.appendChild(el('div', 'bp-muted bp-small', v.ref === 'boudica' ? 'built-in voice; also speaks the AI notice'
-                : (v.spoken_name ? 'presenters may be called by this name' : 'used without the name') + ` · added ${v.created}`));
+                : `${shareText(v)} · ` + (v.spoken_name ? 'presenters may be called by this name' : 'used without the name') + ` · added ${v.created}`));
             r.appendChild(t);
             const acts = el('div', 'bp-actions');
             acts.appendChild(sampleBtn(v.ref));
-            if (info.is_admin && v.kind === 'house') {
+            if (v.kind === 'house' && v.can_manage) {
                 const ed = el('button', 'bp-btn', 'Change');
                 ed.addEventListener('click', () => openForm('edit', v));
                 acts.appendChild(ed);
@@ -171,16 +172,23 @@
         $('bpVfRecState').textContent = '';
         $('bpVfNameLabel').textContent = house ? 'The speaker\'s name' : 'Name of the voice';
         $('bpVfName').value = voice ? voice.name : '';
-        $('bpVfShareBox').classList.toggle('hidden', house);
-        const org = (info.mine && info.mine.org) || '';
-        radios($('bpVfShare'), 'bpVfShareR', [
-            ['me', 'Only me', 'for my own podcasts and narrations'],
-            ['org', 'Everyone in my organisation', org ? `people with an @${org} address` : 'people with the same email domain as me'],
-            ['people', 'Named people', 'only the people I list'],
-        ], voice && !house ? voice.share : 'me', () => {
-            $('bpVfPeople').classList.toggle('hidden', picked('bpVfShareR') !== 'people');
-            canSave();
-        });
+        const org = info.domain || (info.mine && info.mine.org) || '';
+        // A house voice's scope is chosen when it is added and stays.
+        $('bpVfShareBox').classList.toggle('hidden', house && mode === 'edit');
+        if (house) {
+            const scopes = [['org', 'Everyone in my organisation', `people with an @${org} address`]];
+            if (info.is_admin) scopes.push(['all', 'Everyone on this server', 'every organisation using this Boudica server']);
+            radios($('bpVfShare'), 'bpVfShareR', scopes, 'org', () => { updateConsentText(); canSave(); });
+        } else {
+            radios($('bpVfShare'), 'bpVfShareR', [
+                ['me', 'Only me', 'for my own podcasts and narrations'],
+                ['org', 'Everyone in my organisation', org ? `people with an @${org} address` : 'people with the same email domain as me'],
+                ['people', 'Named people', 'only the people I list'],
+            ], voice ? voice.share : 'me', () => {
+                $('bpVfPeople').classList.toggle('hidden', picked('bpVfShareR') !== 'people');
+                canSave();
+            });
+        }
         $('bpVfPeople').value = voice && voice.share_with ? voice.share_with.join(', ') : '';
         $('bpVfPeople').classList.toggle('hidden', !(voice && voice.share === 'people' && !house));
         radios($('bpVfNamed'), 'bpVfNamedR', [
@@ -197,7 +205,7 @@
     function updateConsentText() {
         const name = $('bpVfName').value.trim() || 'the speaker';
         $('bpVfConsentText').textContent = form.mode === 'edit' ? 'I agree to this change.'
-            : form.house ? `${name} is here with me, read the passage themselves, and agrees that everyone using Boudica on this server may use their voice as chosen above. They can ask for it to be withdrawn at any time.`
+            : form.house ? `${name} is here with me, read the passage themselves, and agrees that ${picked('bpVfShareR') === 'all' ? 'everyone using Boudica on this server' : `everyone using Boudica at @${info.domain}`} may use their voice as chosen above. They can ask for it to be withdrawn at any time.`
             : 'This is my own voice and I am recording it myself now. Boudica may use it as I chose above. I can see every podcast that uses it and withdraw it at any time.';
     }
 
@@ -275,7 +283,7 @@
             } else {
                 $('bpVfNote').textContent = 'Checking the recording and making the voice (this can take a minute)…';
                 b.wav = await B.PodApi.base64Of(blob);
-                if (form.house) { b.house = true; b.speaker_present = true; }
+                if (form.house) { b.house = true; b.speaker_present = true; b.house_scope = picked('bpVfShareR') || 'org'; }
                 await B.PodApi.call('voice_save', b);
             }
             closeForm();

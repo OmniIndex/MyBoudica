@@ -116,7 +116,7 @@
         if (x.ref === 'boudica') return 'Boudica (built-in voice)';
         const name = x.name || 'My voice';
         if (x.mine) return `${name} (my voice)`;
-        if (x.kind === 'house') return `${name} (house voice${x.spoken_name ? '' : ', unnamed'})`;
+        if (x.kind === 'house') return `${name} (house voice${x.share === 'org' ? ' for @' + x.org : ''}${x.spoken_name ? '' : ', unnamed'})`;
         return `${name} (shared by ${x.owner}${x.spoken_name ? '' : ', unnamed'})`;
     };
 

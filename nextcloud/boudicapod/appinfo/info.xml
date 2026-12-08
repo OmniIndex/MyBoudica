@@ -14,7 +14,7 @@ before it is kept; the script shows what the check changed.
 Everything runs on your own Boudica server. Voices and the finished audio
 come in the next version.
     ]]></description>
-    <version>0.2.4</version>
+    <version>0.2.5</version>
     <licence>agpl</licence>
     <author>OmniIndex</author>
     <namespace>BoudicaPod</namespace>
