@@ -72,10 +72,17 @@ class SpeakerAttribution {
     }
 
     /**
-     * @param array $segments Whisper segments: [['start'=>s, 'end'=>s, 'text'=>...], ...]
+     * @param array $segments Whisper segments: [['start'=>s, 'end'=>s, 'text'=>...,
+     *                        'words'=>[['start','end','word'], ...] (optional)], ...]
      *                        (seconds from the start of the mix)
      * @param array $tracks   [['label'=>name, 'offset'=>seconds after the mix start, 'levels'=>float[]], ...]
-     * @return array [['speaker'=>label, 'text'=>...], ...] one entry per segment
+     * @return array [['speaker'=>label, 'text'=>...], ...] in order
+     *
+     * With per-word times (whisper word_timestamps), each WORD goes to the
+     * loudest track, so a segment that spans two people is split where the
+     * speaker changes. Seen on ts-1 12-08: a whole two-person call came
+     * back as one segment, and naming per segment gave all of it to one
+     * person. Without word times, each segment gets one name as before.
      */
     public function attribute(array $segments, array $tracks): array {
         $out = [];
@@ -92,18 +99,150 @@ class SpeakerAttribution {
                 continue;
             }
 
-            $best = null;
-            $bestDb = self::FLOOR_DB;
-            foreach ($tracks as $t) {
-                $db = $this->meanLevel($t['levels'], $start - $t['offset'], $end - $t['offset']);
-                if ($db > $bestDb) {
-                    $bestDb = $db;
-                    $best = $t['label'];
+            if (!empty($seg['words']) && is_array($seg['words'])) {
+                foreach ($this->attributeWords($seg['words'], $tracks) as $run) {
+                    $out[] = $run;
                 }
+                continue;
             }
-            $out[] = ['speaker' => ($best !== null && $bestDb >= self::SILENCE_DB) ? $best : self::UNKNOWN, 'text' => $text];
+
+            $out[] = ['speaker' => $this->loudest($tracks, $start, $end) ?? self::UNKNOWN, 'text' => $text];
         }
         return $out;
+    }
+
+    /** Short runs of this many words or fewer, lasting under SHORT_RUN_SECONDS, are treated as blips. */
+    private const SHORT_RUN_WORDS = 2;
+    private const SHORT_RUN_SECONDS = 0.7;
+
+    /**
+     * Names each word, then joins words into runs by speaker.
+     *  - A word where every track is quiet keeps the speaker before it
+     *    (or after it, at the start); only if no word in the segment can
+     *    be placed is the run "Unknown speaker".
+     *  - A blip (<= 2 words, < 0.7 s) between two runs of the same person
+     *    is given to that person: a cough or a short overlap must not cut
+     *    a sentence in three.
+     */
+    private function attributeWords(array $words, array $tracks): array {
+        $ws = [];
+        foreach ($words as $w) {
+            $t = (string)($w['word'] ?? '');
+            if (trim($t) === '') {
+                continue;
+            }
+            $s = (float)($w['start'] ?? 0);
+            $e = max((float)($w['end'] ?? $s), $s + self::FRAME_SECONDS);
+            $ws[] = ['speaker' => $this->loudest($tracks, $s, $e), 'word' => $t, 'start' => $s, 'end' => $e];
+        }
+        if (empty($ws)) {
+            return [];
+        }
+
+        // Quiet words: carry the previous speaker forward, then fill any
+        // leading gap from the first placed word.
+        $prev = null;
+        foreach ($ws as $i => $w) {
+            if ($w['speaker'] === null) {
+                $ws[$i]['speaker'] = $prev;
+            } else {
+                $prev = $w['speaker'];
+            }
+        }
+        $first = null;
+        foreach ($ws as $w) {
+            if ($w['speaker'] !== null) {
+                $first = $w['speaker'];
+                break;
+            }
+        }
+        foreach ($ws as $i => $w) {
+            if ($w['speaker'] === null) {
+                $ws[$i]['speaker'] = $first ?? self::UNKNOWN;
+            }
+        }
+
+        $runs = $this->runs($ws);
+        // Blips between two runs of the same person.
+        for ($i = 1; $i < count($runs) - 1; $i++) {
+            $r = $runs[$i];
+            if ($runs[$i - 1]['speaker'] === $runs[$i + 1]['speaker']
+                && count($r['words']) <= self::SHORT_RUN_WORDS
+                && ($r['end'] - $r['start']) < self::SHORT_RUN_SECONDS) {
+                foreach ($r['words'] as $k => $_) {
+                    $runs[$i]['words'][$k]['speaker'] = $runs[$i - 1]['speaker'];
+                }
+            }
+        }
+        $flat = [];
+        foreach ($runs as $r) {
+            foreach ($r['words'] as $w) {
+                $flat[] = $w;
+            }
+        }
+
+        $out = [];
+        foreach ($this->runs($flat) as $r) {
+            $text = trim(implode('', array_map(static fn($w) => $w['word'], $r['words'])));
+            if ($text !== '') {
+                $out[] = ['speaker' => $r['speaker'], 'text' => $text];
+            }
+        }
+        return $out;
+    }
+
+    /** Consecutive words with the same speaker. */
+    private function runs(array $ws): array {
+        $runs = [];
+        foreach ($ws as $w) {
+            $n = count($runs);
+            if ($n > 0 && $runs[$n - 1]['speaker'] === $w['speaker']) {
+                $runs[$n - 1]['words'][] = $w;
+                $runs[$n - 1]['end'] = $w['end'];
+            } else {
+                $runs[] = ['speaker' => $w['speaker'], 'words' => [$w], 'start' => $w['start'], 'end' => $w['end']];
+            }
+        }
+        return $runs;
+    }
+
+    /** A quiet loudest track still wins when every other track is this much quieter... */
+    private const CLEAR_LEAD_DB = 20.0;
+    /** ...as long as it is above this (anything lower is treated as nothing). */
+    private const FAINT_DB = -70.0;
+
+    /**
+     * Label of the loudest track over [start, end) of the mix, or null if
+     * nobody can be told apart.
+     *
+     * Whisper's word times can be ~0.5-1 s off; a word's window may then
+     * catch only the quiet edge of its speaker's audio (measured 12-08: a
+     * real word at -53.7 dB on its speaker's track, the other track
+     * silent). So a quiet loudest track still counts when all others are
+     * at least CLEAR_LEAD_DB quieter; two faint tracks close together
+     * stay undecided.
+     */
+    private function loudest(array $tracks, float $start, float $end): ?string {
+        $best = null;
+        $bestDb = self::FLOOR_DB;
+        $secondDb = self::FLOOR_DB;
+        foreach ($tracks as $t) {
+            $db = $this->meanLevel($t['levels'], $start - $t['offset'], $end - $t['offset']);
+            if ($db > $bestDb) {
+                $secondDb = $bestDb;
+                $bestDb = $db;
+                $best = $t['label'];
+            } elseif ($db > $secondDb) {
+                $secondDb = $db;
+            }
+        }
+        if ($best === null) {
+            return null;
+        }
+        if ($bestDb >= self::SILENCE_DB) {
+            return $best;
+        }
+        return ($bestDb >= self::FAINT_DB && $bestDb - $secondDb >= self::CLEAR_LEAD_DB) ? $best : null;
     }
 
     /** Joins consecutive lines by the same speaker: "Name: text" per turn. */

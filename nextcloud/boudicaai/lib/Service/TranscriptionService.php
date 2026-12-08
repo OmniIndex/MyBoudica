@@ -115,7 +115,7 @@ class TranscriptionService {
      * @return array Array with transcript and segments
      * @throws \Exception if transcription fails
      */
-    public function transcribeFileWithSegments(string $filePath, ?string $language = null): array {
+    public function transcribeFileWithSegments(string $filePath, ?string $language = null, bool $wordTimestamps = false): array {
         if (!file_exists($filePath)) {
             throw new \Exception('Audio file not found: ' . $filePath);
         }
@@ -139,6 +139,16 @@ class TranscriptionService {
                 $multipart[] = [
                     'name' => 'language',
                     'contents' => $language,
+                ];
+            }
+
+            // Per-word times in each segment's 'words' (whisper service
+            // option added 2026-12-08). An older service ignores the field
+            // and returns segments without words.
+            if ($wordTimestamps) {
+                $multipart[] = [
+                    'name' => 'word_timestamps',
+                    'contents' => '1',
                 ];
             }
 

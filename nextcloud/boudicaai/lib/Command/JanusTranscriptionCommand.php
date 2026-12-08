@@ -391,7 +391,7 @@ class JanusTranscriptionCommand extends Command {
      *         conversation has the same display name)
      */
     private function namedTranscript(string $mixedFile, array $wavFiles, array $startMicros, array $wavSources, array $named, OutputInterface $output): array {
-        $result = $this->transcriptionService->transcribeFileWithSegments($mixedFile);
+        $result = $this->transcriptionService->transcribeFileWithSegments($mixedFile, null, true);
         $segments = $result['segments'] ?? [];
         if (empty($segments)) {
             return [null, false, []];
