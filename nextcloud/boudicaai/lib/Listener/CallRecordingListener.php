@@ -8,6 +8,7 @@ use OCA\Talk\Events\CallStartedEvent;
 use OCA\Talk\Events\CallEndedEvent;
 use OCA\Talk\Model\Attendee;
 use OCA\Talk\Service\ParticipantService;
+use OCA\BoudicaAi\Service\ActionTaskService;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
 use OCP\IDBConnection;
@@ -49,19 +50,22 @@ class CallRecordingListener implements IEventListener {
     private IUserSession $userSession;
     private IUserManager $userManager;
     private ParticipantService $participantService;
+    private ActionTaskService $actionTasks;
 
     public function __construct(
         LoggerInterface $logger,
         IDBConnection $db,
         IUserSession $userSession,
         IUserManager $userManager,
-        ParticipantService $participantService
+        ParticipantService $participantService,
+        ActionTaskService $actionTasks
     ) {
         $this->logger = $logger;
         $this->db = $db;
         $this->userSession = $userSession;
         $this->userManager = $userManager;
         $this->participantService = $participantService;
+        $this->actionTasks = $actionTasks;
     }
 
     public function handle(Event $event): void {
@@ -111,9 +115,20 @@ class CallRecordingListener implements IEventListener {
                    'transcription_status' => $qb->createNamedParameter('recording'),
                ]);
             $qb->executeStatement();
+            $newRowId = (int)$qb->getLastInsertId();
             $this->logger->info("Boudica: tracking call {$callId} in room {$token} (Janus is already recording)");
         } catch (\Throwable $e) {
             $this->logger->error('Boudica: failed to create call_transcripts row on call start: ' . $e->getMessage());
+            return;
+        }
+
+        // Action items from earlier calls here that are still open (2026-12-09,
+        // ActionTaskService): posted once at the start of this call. Never
+        // allowed to get in the way of the call itself.
+        try {
+            $this->actionTasks->raiseOpenItems($room, $newRowId);
+        } catch (\Throwable $e) {
+            $this->logger->error('Boudica: could not raise open action items at call start: ' . $e->getMessage());
         }
     }
 

@@ -15,6 +15,7 @@ use OCA\BoudicaAi\Service\TranscriptCleanupService;
 use OCA\BoudicaAi\Service\CallSpeakerMap;
 use OCA\BoudicaAi\Service\SpeakerAttribution;
 use OCA\BoudicaAi\Service\ActionItems;
+use OCA\BoudicaAi\Service\ActionTaskService;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -97,6 +98,7 @@ class JanusTranscriptionCommand extends Command {
     private TranscriptCleanupService $cleanupService;
     private CallSpeakerMap $speakerMap;
     private SpeakerAttribution $attribution;
+    private ActionTaskService $actionTasks;
 
     public function __construct(
         IConfig $config,
@@ -107,7 +109,8 @@ class JanusTranscriptionCommand extends Command {
         CallParticipantService $participantService,
         TranscriptCleanupService $cleanupService,
         CallSpeakerMap $speakerMap,
-        SpeakerAttribution $attribution
+        SpeakerAttribution $attribution,
+        ActionTaskService $actionTasks
     ) {
         parent::__construct();
         $this->config = $config;
@@ -119,6 +122,7 @@ class JanusTranscriptionCommand extends Command {
         $this->cleanupService = $cleanupService;
         $this->speakerMap = $speakerMap;
         $this->attribution = $attribution;
+        $this->actionTasks = $actionTasks;
     }
 
     protected function configure(): void {
@@ -357,6 +361,7 @@ class JanusTranscriptionCommand extends Command {
             }
 
             $this->finalizeTranscript($rowId, $finalTranscript, $rawTranscript, $mjrFiles);
+            $this->saveSpeakerUsers($rowId, $labelUsers);
             $this->sendTranscriptEmail($rowId, $finalTranscript, $labelUsers);
 
             $output->writeln(
@@ -614,18 +619,30 @@ class JanusTranscriptionCommand extends Command {
             }
             $split = ActionItems::assign(ActionItems::parse($transcript), array_values($participants), $labelUsers);
 
+            // Owned items into each owner's Boudica task list (2026-12-09,
+            // ActionTaskService); never the unassigned ones. A failure here
+            // must not stop the emails.
+            $inTasks = [];
+            try {
+                $inTasks = $this->actionTasks->writeForCall($transcriptId, $token, $startedAt, $roomName, $split['mine']);
+            } catch (\Throwable $e) {
+                $this->logger->error("Boudica: action items for call row {$transcriptId} not put in task lists: " . $e->getMessage());
+            }
+
             if ($split['matched'] > 0 || !empty($labelUsers)) {
                 $sentTo = [];
                 foreach ($recipients as $email => $displayName) {
                     $mine = [];
+                    $mineInTasks = false;
                     foreach ($participants as $uid => $p) {
                         if (strcasecmp($p['email'], (string)$email) === 0) {
                             $mine = array_merge($mine, $split['mine'][$uid] ?? []);
+                            $mineInTasks = $mineInTasks || !empty($inTasks[$uid]);
                         }
                     }
                     if ($this->emailService->sendPersonalTranscriptEmail(
                         (string)$email, (string)$displayName, $transcript, $roomName, $startedAt,
-                        count($recipients), $mine, $split['unassigned']
+                        count($recipients), $mine, $split['unassigned'], $mineInTasks
                     )) {
                         $sentTo[$email] = $displayName;
                     }
@@ -651,6 +668,22 @@ class JanusTranscriptionCommand extends Command {
             }
         } catch (\Throwable $e) {
             $this->logger->error('Boudica: failed to send transcript email: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Keeps the speaker label => user id map with the call row, so
+     * occ boudicaai:action-items can match owners exactly as this run did.
+     */
+    private function saveSpeakerUsers(int $rowId, array $labelUsers): void {
+        try {
+            $qb = $this->db->getQueryBuilder();
+            $qb->update('boudicaai_call_transcripts')
+               ->set('speaker_users', $qb->createNamedParameter(empty($labelUsers) ? null : json_encode($labelUsers, JSON_UNESCAPED_UNICODE)))
+               ->where($qb->expr()->eq('id', $qb->createNamedParameter($rowId, \PDO::PARAM_INT)));
+            $qb->executeStatement();
+        } catch (\Throwable $e) {
+            $this->logger->info("Boudica: speaker map not kept for call row {$rowId}: " . $e->getMessage());
         }
     }
 

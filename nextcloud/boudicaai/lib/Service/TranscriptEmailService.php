@@ -144,7 +144,8 @@ HTML;
         int $callStartTime,
         int $participantCount,
         array $myItems,
-        array $unassigned
+        array $unassigned,
+        bool $myItemsInTasks = false
     ): bool {
         try {
             $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
@@ -161,6 +162,10 @@ HTML;
             if (!empty($myItems)) {
                 $top .= '<h3 style="margin-bottom: 0;">Your action items</h3>' . $htmlList($myItems);
                 $plainTop .= "YOUR ACTION ITEMS\n" . implode("\n", array_map(static fn($i) => "- $i", $myItems)) . "\n\n";
+                if ($myItemsInTasks) {
+                    $top .= '<p style="margin: 6px 0 0 0; font-size: 13px;">These are also in the Boudica list in your Tasks app. Tick them off there when done.</p>';
+                    $plainTop .= "These are also in the Boudica list in your Tasks app. Tick them off there when done.\n\n";
+                }
             } else {
                 $top .= '<p><strong>No action items for you from this call.</strong></p>';
                 $plainTop .= "No action items for you from this call.\n\n";
