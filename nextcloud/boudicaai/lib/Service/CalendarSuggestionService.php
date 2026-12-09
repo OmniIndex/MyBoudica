@@ -297,14 +297,11 @@ class CalendarSuggestionService {
      */
     public function getOtherRoomParticipants(string $token, string $excludeUserId): array {
         $qb = $this->db->getQueryBuilder();
-        $qb->select('u.uid', 'u.displayname', 'u.email')
+        $qb->select('u.uid', 'u.displayname')
            ->from('talk_attendees', 'ta')
            ->innerJoin('ta', 'users', 'u', $qb->expr()->eq('ta.actor_id', 'u.uid'))
-           ->where($qb->expr()->eq('ta.room_id',
-               $qb->expr()->select('id')
-                   ->from('talk_rooms')
-                   ->where($qb->expr()->eq('token', $qb->createNamedParameter($token)))
-           ))
+           ->innerJoin('ta', 'talk_rooms', 'tr', $qb->expr()->eq('ta.room_id', 'tr.id'))
+           ->where($qb->expr()->eq('tr.token', $qb->createNamedParameter($token)))
            ->andWhere($qb->expr()->eq('ta.actor_type', $qb->createNamedParameter('users')))
            ->andWhere($qb->expr()->neq('u.uid', $qb->createNamedParameter($excludeUserId)));
 
@@ -317,7 +314,8 @@ class CalendarSuggestionService {
             $participants[] = [
                 'uid' => $row['uid'],
                 'displayName' => $row['displayname'] ?: $row['uid'],
-                'email' => $row['email'] ?: null,
+                // oc_users has no email column; Nextcloud keeps it in the account data.
+                'email' => $this->userManager->get($row['uid'])?->getEMailAddress() ?: null,
             ];
         }
 

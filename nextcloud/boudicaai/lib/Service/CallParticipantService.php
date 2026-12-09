@@ -34,14 +34,11 @@ class CallParticipantService {
         try {
             // Fetch all participants in the Talk room
             $qb = $this->db->getQueryBuilder();
-            $qb->select('u.uid', 'u.displayname', 'u.email')
+            $qb->select('u.uid', 'u.displayname')
                ->from('talk_attendees', 'ta')
                ->leftJoin('ta', 'users', 'u', $qb->expr()->eq('ta.actor_id', 'u.uid'))
-               ->where($qb->expr()->eq('ta.room_id', 
-                   $qb->expr()->select('id')
-                   ->from('talk_rooms')
-                   ->where($qb->expr()->eq('token', $qb->createNamedParameter($token)))
-               ))
+               ->innerJoin('ta', 'talk_rooms', 'tr', $qb->expr()->eq('ta.room_id', 'tr.id'))
+               ->where($qb->expr()->eq('tr.token', $qb->createNamedParameter($token)))
                ->andWhere($qb->expr()->eq('ta.actor_type', $qb->createNamedParameter('users')));
 
             $result = $qb->executeQuery();
@@ -54,7 +51,8 @@ class CallParticipantService {
             foreach ($participants as $participant) {
                 $userId = $participant['uid'] ?? null;
                 $displayName = $participant['displayname'] ?? 'Unknown';
-                $email = $participant['email'] ?? null;
+                // oc_users has no email column; Nextcloud keeps it in the account data.
+                $email = $userId ? ($this->userManager->get($userId)?->getEMailAddress() ?: null) : null;
 
                 if (!$userId) {
                     continue;
