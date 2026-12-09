@@ -162,7 +162,7 @@ class ActionTaskService {
         return $found;
     }
 
-    private function roomUrl(string $token): string {
+    public function roomUrl(string $token): string {
         return $this->urls->getAbsoluteURL('/index.php/call/' . rawurlencode($token));
     }
 
@@ -231,6 +231,17 @@ class ActionTaskService {
         $res = $qb->executeQuery();
         $items = $res->fetchAll();
         $res->closeCursor();
+        return $this->keepOpen($items);
+    }
+
+    /**
+     * Reads each stored item's to-do back from Tasks, records any that were
+     * ticked off or deleted, and returns only those still open.
+     *
+     * @param array<int, array<string, mixed>> $items rows of boudicaai_action_items
+     * @return array<int, array<string, mixed>>
+     */
+    public function keepOpen(array $items): array {
         $open = [];
         foreach ($items as $it) {
             $now = $this->currentStatus($it);

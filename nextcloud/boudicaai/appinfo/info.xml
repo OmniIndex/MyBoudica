@@ -9,7 +9,7 @@
  
 
 Boudica Torc solves this industry wide challenge with truly Sovereign AI.]]></description>
-	<version>1.1.19</version>
+	<version>1.1.20</version>
 	<licence>MIT</licence>
 	<author mail="sibain@omniindex.io" homepage="https://www.omniindex.io">OmniIndex</author>
 	<namespace>BoudicaAi</namespace>
@@ -42,9 +42,11 @@ Boudica Torc solves this industry wide challenge with truly Sovereign AI.]]></de
         <command>OCA\BoudicaAi\Command\JanusTranscriptionCommand</command>
         <command>OCA\BoudicaAi\Command\CallSpeakersCommand</command>
         <command>OCA\BoudicaAi\Command\ActionItemsCommand</command>
+        <command>OCA\BoudicaAi\Command\MeetingBriefCommand</command>
 	</commands>
 	<background-jobs>
 		<job>OCA\BoudicaAi\BackgroundJob\DigestPollJob</job>
 		<job>OCA\BoudicaAi\BackgroundJob\JanusTranscribeJob</job>
+		<job>OCA\BoudicaAi\BackgroundJob\MeetingBriefJob</job>
 	</background-jobs>
 </info>

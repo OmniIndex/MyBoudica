@@ -211,6 +211,95 @@ HTML;
     }
 
     /**
+     * Meeting brief (MeetingBriefService): last call summary, open items and
+     * files shared lately, sent about 15 minutes before a meeting. Headings
+     * are English like the other call emails; content is as stored.
+     *
+     * @param array<string, mixed> $brief see MeetingBriefService::briefsFor()
+     */
+    public function sendMeetingBrief(
+        string $email,
+        string $displayName,
+        array $brief,
+        string $startLocal,
+        string $lastLocal,
+        string $settingsUrl
+    ): bool {
+        try {
+            $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+            $title = (string)($brief['title'] ?: ($brief['room_name'] ?: 'Meeting'));
+            $where = (string)($brief['room_name'] ?? '');
+            $roomUrl = (string)($brief['room_url'] ?? '');
+
+            $html = '<html><body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">'
+                . '<h2>' . $e($title) . '</h2>'
+                . '<p><strong>Starts:</strong> ' . $e($startLocal)
+                . ($roomUrl !== '' ? '<br><strong>Room:</strong> <a href="' . $e($roomUrl) . '">' . $e($where !== '' ? $where : $roomUrl) . '</a>' : '')
+                . '</p>';
+            $plain = $title . "\n\nStarts: " . $startLocal . "\n"
+                . ($roomUrl !== '' ? 'Room: ' . ($where !== '' ? $where . ' ' : '') . $roomUrl . "\n" : '') . "\n";
+
+            $list = static function (array $lines): string {
+                return '<ul style="margin: 6px 0 0 0; padding-left: 20px;">'
+                    . implode('', array_map(static fn($l) => '<li>' . $l . '</li>', $lines)) . '</ul>';
+            };
+            $plainList = static fn(array $lines): string => implode("\n", array_map(static fn($l) => '- ' . $l, $lines)) . "\n";
+
+            if (!empty($brief['mine']) || !empty($brief['others'])) {
+                $html .= '<div style="background-color: #eef5ff; padding: 12px 15px; border-radius: 5px;">'
+                    . '<h3 style="margin: 0;">Still open</h3>';
+                $plain .= "STILL OPEN\n";
+                if (!empty($brief['mine'])) {
+                    $html .= '<p style="margin: 6px 0 0 0;"><strong>Yours</strong></p>' . $list(array_map($e, $brief['mine']))
+                        . '<p style="margin: 6px 0 0 0; font-size: 13px;">These are in the Boudica list in your Tasks app.</p>';
+                    $plain .= "Yours:\n" . $plainList($brief['mine']) . "These are in the Boudica list in your Tasks app.\n";
+                }
+                if (!empty($brief['others'])) {
+                    $html .= '<p style="margin: 6px 0 0 0;"><strong>Others</strong></p>'
+                        . $list(array_map(static fn($o) => $e($o['who']) . ': ' . $e($o['task']), $brief['others']));
+                    $plain .= "Others:\n" . $plainList(array_map(static fn($o) => $o['who'] . ': ' . $o['task'], $brief['others']));
+                }
+                $html .= '</div>';
+                $plain .= "\n";
+            }
+
+            if (!empty($brief['files'])) {
+                $html .= '<h3>Shared lately</h3>'
+                    . $list(array_map(static fn($f) => '<a href="' . $e($f['url']) . '">' . $e($f['name']) . '</a>', $brief['files']));
+                $plain .= "SHARED LATELY\n" . $plainList(array_map(static fn($f) => $f['name'] . ' ' . $f['url'], $brief['files'])) . "\n";
+            }
+
+            if (!empty($brief['last'])) {
+                $html .= '<h3>Last time (' . $e($lastLocal) . ')</h3>'
+                    . '<div style="background-color: #f5f5f5; padding: 15px; border-radius: 5px; white-space: pre-wrap;">'
+                    . $e((string)$brief['last']['text']) . '</div>';
+                $plain .= 'LAST TIME (' . $lastLocal . ")\n\n" . $brief['last']['text'] . "\n\n";
+            }
+
+            // Summaries and action items come from Boudica AI (EU AI Act Art. 50 notice).
+            $aiNote = 'Call summaries and action items are written by Boudica AI from recorded calls; please check anything that matters.';
+            $html .= '<hr style="border: none; border-top: 1px solid #ddd; margin: 20px 0;">'
+                . '<p style="font-size: 12px; color: #999;">' . $e($aiNote) . ' '
+                . '<a href="' . $e($settingsUrl) . '">Turn meeting briefs off</a>'
+                . '<br>Nextcloud Instance: ' . $e($this->instanceLabel) . '</p>'
+                . '</body></html>';
+            $plain .= $aiNote . "\nTurn meeting briefs off: " . $settingsUrl . "\n";
+
+            $message = $this->mailer->createMessage();
+            $message->setFrom([$this->fromAddress => $this->fromName]);
+            $message->setTo([$email => $displayName]);
+            $message->setSubject('Before ' . $title . ' - ' . $startLocal);
+            $message->setHtmlBody($html);
+            $message->setPlainBody($plain);
+            $this->mailer->send($message);
+            return true;
+        } catch (\Throwable $ex) {
+            $this->logger->error('Failed to send meeting brief: ' . $ex->getMessage());
+            return false;
+        }
+    }
+
+    /**
      * Lets other Talk participants know a meeting was added to someone
      * else's calendar on their behalf. NOT a real calendar invite (no
      * .ics attachment, nothing a mail client can Accept/Decline) — see
