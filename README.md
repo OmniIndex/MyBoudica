@@ -120,7 +120,7 @@ It works with your knowledge base. Text Boudica writes is marked as AI-generated
 
 ## Your own apps: Boudica extensions
 
-Organisations running Boudica on their own servers can build their own MyBoudica apps with the **[Boudica extension kit](https://github.com/OmniIndex/boudica-extension-kit)** (MIT licence).
+Organisations running Boudica on their own servers can build their own MyBoudica apps with the **[Boudica extension kit](https://github.com/OmniIndex/MyBoudicaExtensionKit)** (MIT licence).
 
 An extension is:
 
