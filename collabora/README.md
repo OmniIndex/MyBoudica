@@ -511,7 +511,7 @@ Contributions welcome! Please:
 
 ## 📄 License
 
-MIT License – See [LICENSE](nextcloud/boudicaai/LICENSE) in the main app directory.
+AGPL-3.0-or-later – See [LICENSE](../LICENSE).
 
 ---
 

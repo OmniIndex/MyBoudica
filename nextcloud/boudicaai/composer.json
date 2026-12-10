@@ -1,11 +1,7 @@
 {
 	"name": "nextcloud/boudicaai",
-	"description": "<![CDATA["Black-box" cloud AI models lack transparency and force sensitive information into unpredictable, unauditable third-party frameworks. This creates a massive security gap for regulated industries, where the inability to audit or control the data path leads to intellectual property risks and hallucinated "confidently incorrect" answers that cannot be verified against the data. 
-
- 
-
-Boudica Torc solves this industry wide challenge with truly Sovereign AI.]]>",
-	"license": "MIT",
+	"description": "Nextcloud integration with the Boudica AI models and inference servers",
+	"license": "AGPL-3.0-or-later",
 	"authors": [
 		{
 			"name": "OmniIndex",

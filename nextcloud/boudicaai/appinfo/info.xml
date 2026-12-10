@@ -10,7 +10,7 @@
 
 Boudica Torc solves this industry wide challenge with truly Sovereign AI.]]></description>
 	<version>1.1.20</version>
-	<licence>MIT</licence>
+	<licence>agpl</licence>
 	<author mail="sibain@omniindex.io" homepage="https://www.omniindex.io">OmniIndex</author>
 	<namespace>BoudicaAi</namespace>
 	<category>integration</category>

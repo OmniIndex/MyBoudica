@@ -14,7 +14,7 @@ Boudica runs on your own servers. The models, the knowledge base, speech-to-text
 
 This repository holds the MyBoudica Nextcloud apps, the Collabora Online integration, and the Docker templates that install the whole workspace next to a Boudica server.
 
-**Author:** OmniIndex · **Licence:** AGPL-3.0 (see [LICENSE](LICENSE); each app's `appinfo/info.xml` states its own licence)
+**Author:** OmniIndex · **Licence:** AGPL-3.0-or-later (see [LICENSE](LICENSE))
 
 ---
 
@@ -214,7 +214,7 @@ Issues and pull requests are welcome. Please keep changes to one app per pull re
 
 ## Licence
 
-AGPL-3.0, see [LICENSE](LICENSE). The extension kit is a separate repository under the MIT licence.
+All of MyBoudica is AGPL-3.0-or-later, see [LICENSE](LICENSE). Third-party code under `vendor/` and in the apps' `js/vendor/` folders keeps its own licence. The extension kit is a separate repository under the MIT licence.
 
 ## Acknowledgments
 

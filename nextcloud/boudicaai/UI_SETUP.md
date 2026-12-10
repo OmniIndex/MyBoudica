@@ -265,4 +265,4 @@ npm install lucide-vue-next
 
 ## License
 
-MIT License - See LICENSE file for details
+AGPL-3.0-or-later - See LICENSE file for details

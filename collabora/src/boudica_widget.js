@@ -2,8 +2,8 @@
  * Boudica Torc Chatbot Widget - Embeddable Version
  * Specifically for the cool.html file built in to Collabora Online
  * https://www.collaboraonline.com/
- * This javascript code is licened under the MIT license and is free to use and modify.
- * https://opensource.org/license/mit
+ * This JavaScript code is licensed under the GNU Affero General Public License v3.0 or later.
+ * https://www.gnu.org/licenses/agpl-3.0.html
  * 
  * @author: Simon Ian Bain OmniIndex.io X @sibain
  * @email: sibain@omniindex.io
