@@ -207,6 +207,31 @@ class TranscriptCleanupService {
     }
 
     /**
+     * Speech-to-text loops collapsed to one copy (2026-12-10). Over a pause
+     * or noise the speech model can repeat a phrase dozens of times
+     * (". Okay" 27 times in the "Sales Information" call on ts-1), and the
+     * inference server's input check refuses 20+ repeats in a row as a
+     * flood attack, so the whole summary was refused. A phrase of up to six
+     * words said four or more times in a row, or the same line three or
+     * more times, is kept once; ordinary repeats ("no, no, no") and numbers stay. Only
+     * the copy sent for the summary changes, never the stored transcript.
+     */
+    public static function collapseLoops(string $text): string {
+        $sep = '[\s.,!?;:\x{2026}-]+';
+        $out = preg_replace(
+            '/(?<![\p{L}\p{M}\p{N}])(\p{L}[\p{L}\p{M}\p{N}\'\x{2019}]*(?:\s+[\p{L}\p{M}\p{N}\'\x{2019}]+){0,5})'
+            . '(?:' . $sep . '\1(?![\p{L}\p{M}\p{N}])){3,}/iu',
+            '$1',
+            $text
+        );
+        if (!is_string($out)) {
+            return $text;   // a regex failure (bad UTF-8, backtrack limit) changes nothing
+        }
+        $lines = preg_replace('/^([^\n]+)(?:\n\1){2,}$/mu', '$1', $out);
+        return is_string($lines) ? $lines : $out;
+    }
+
+    /**
      * Returns the cleaned transcript, or null if cleanup is unavailable or
      * failed for any reason — callers should fall back to the raw
      * transcript on null, not treat it as a hard error.
@@ -256,7 +281,7 @@ class TranscriptCleanupService {
         // can name their owner. Same no-double-quote rule as above, and the
         // transcript's own double quotes are turned into single ones for the
         // same reason (Whisper output can contain them).
-        $rawTranscript = str_replace('"', "'", $rawTranscript);
+        $rawTranscript = self::collapseLoops(str_replace('"', "'", $rawTranscript));
         $speakerNote = $namedSpeakers
             ? "Each line of the transcript starts with the name of the person speaking, "
               . "then a colon. These names come from the call system and are reliable. "
@@ -344,6 +369,14 @@ class TranscriptCleanupService {
             // silently fell back to the raw, unpunctuated wall of text
             // regardless of how well the prompt above was written.
             $data = json_decode((string) $response->getBody(), true);
+            // A refusal is an answer too (2026-12-10): the content-safety
+            // reply was emailed to six people as the call summary. Fall back
+            // to the transcript instead.
+            if (is_array($data) && (($data['model'] ?? '') === 'content_safety' || !empty($data['refused']))) {
+                $this->logger->warning('Boudica: transcript summary for call row ' . $callRowId
+                    . ' was refused by the safety check - falling back to the raw transcript');
+                return null;
+            }
             $cleaned = $data['response'] ?? null;
 
             if (!$cleaned || !is_string($cleaned)) {

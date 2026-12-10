@@ -151,6 +151,12 @@ class ChatAPI {
     /**
      * Send a message and get response
      */
+    // Picture edits (2026-12-10): the picture that goes back with the next
+    // message in this chat (chat-ui.js takePictureForEdit()), as base64 PNG.
+    setPictureForEdit(chatId, b64) {
+        this._editPicture = b64 ? { chatId, b64 } : null;
+    }
+
     async sendMessage(chatId, message, onStream = null, files = null, options = null) {
         try {
             const sessionToken = this.auth.getSessionToken();
@@ -386,6 +392,10 @@ class ChatAPI {
         };
         // A repeating Action's last good run (scheduler.js): mail since then only.
         if (options?.mail_since) requestBody.mail_since = String(options.mail_since);
+        if (this._editPicture && this._editPicture.chatId === chatId) {
+            requestBody.last_picture_b64 = this._editPicture.b64;
+        }
+        this._editPicture = null;
         
         // Auto-set rag_source_type=system_log for log/syslog analysis queries
         const logQueryPattern = /\b(log|logs|syslog|system log|error log|access log|audit log|journal|journald)\b/i;
@@ -393,7 +403,7 @@ class ChatAPI {
             requestBody.rag_source_type = 'system_log';
         }
         
-        console.log('Request:', requestBody);
+        console.log('Request:', { ...requestBody, last_picture_b64: requestBody.last_picture_b64 ? '[picture]' : undefined });
         
         // Enable streaming for responses
         if (onStream) {

@@ -559,6 +559,11 @@ async function handleSendMessage(chatId, message, options = null) {
         }
         
         // Show typing indicator
+        // Picture edits (2026-12-10): a picture chosen with "Edit this picture",
+        // else one in the latest answer, goes back with this message (not with
+        // an attached file: that picture is the one to change).
+        app.api.setPictureForEdit(chatId, queuedFiles.length ? '' : app.ui.takePictureForEdit());
+
         const typingIndicator = app.ui.showTypingIndicator();
         
         // Send message to API with streaming (and files if any)

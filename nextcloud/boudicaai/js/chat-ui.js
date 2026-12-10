@@ -343,6 +343,8 @@ class ChatUI {
                     this.handleCopyMessage(messageId, actionBtn);
                 } else if (action === 'report-picture') {
                     this.handleReportPicture(messageDiv, actionBtn);
+                } else if (action === 'edit-picture') {
+                    this.handleEditPicture(actionBtn);
                 } else if (action === 'rate') {
                     console.log('Calling handleRateMessage');
                     this.handleRateMessage(messageId, actionBtn);
@@ -1999,10 +2001,58 @@ class ChatUI {
     //    "report #<audit id> image" like a rating; the server flags the answer
     //    for an administrator (Security Risk Alerts), only this user's own.
     addPictureReportButtons(html) {
-        return html.replace(/(<img\b[^>]*\bsrc="[^"]*\/generated\/[0-9a-f]+\.png"[^>]*>)/g,
+        return html.replace(/(<img\b[^>]*\bsrc="[^"]*\/generated\/[0-9a-f]+\.(?:png|jpg|webp)"[^>]*>)/g,
             '$1<span class="ai-picture-caption">AI-generated picture</span>'
             + '<button type="button" class="btn-message-action report-picture-btn" data-action="report-picture" '
-            + 'title="Report this picture to an administrator">Report picture</button>');
+            + 'title="Report this picture to an administrator">Report picture</button>'
+            + '<button type="button" class="btn-message-action edit-picture-btn" data-action="edit-picture" '
+            + 'title="Say how to change this picture in your next message">Edit this picture</button>');
+    }
+
+    // Picture edits (2026-12-10). "Edit this picture" chooses a picture; your
+    // next message says how to change it. Without a choice, a picture in the
+    // latest answer goes back with the next message, so "make it night" right
+    // after a picture works. The server only uses it when the message asks
+    // for a change. The copy is taken from the picture on screen (the server
+    // deletes its own copy soon after showing it).
+    handleEditPicture(btn) {
+        let img = btn.previousElementSibling;
+        while (img && img.tagName !== 'IMG') img = img.previousElementSibling;
+        if (!img) return;
+        document.querySelectorAll('.edit-picture-btn.chosen').forEach(b => {
+            b.classList.remove('chosen');
+            b.textContent = 'Edit this picture';
+        });
+        this._pictureToEdit = img;
+        btn.classList.add('chosen');
+        btn.textContent = 'Chosen: say how to change it';
+        const input = document.getElementById('chatInput');
+        if (input) input.focus();
+    }
+
+    takePictureForEdit() {
+        let img = this._pictureToEdit;
+        this._pictureToEdit = null;
+        document.querySelectorAll('.edit-picture-btn.chosen').forEach(b => {
+            b.classList.remove('chosen');
+            b.textContent = 'Edit this picture';
+        });
+        if (!img || !img.isConnected) {
+            const answers = document.querySelectorAll('.message.assistant:not(.typing)');
+            const last = answers[answers.length - 1];
+            img = last ? last.querySelector('img[src*="/generated/"]') : null;
+        }
+        if (!img || !img.complete || !img.naturalWidth) return '';
+        try {
+            const c = document.createElement('canvas');
+            c.width = img.naturalWidth;
+            c.height = img.naturalHeight;
+            c.getContext('2d').drawImage(img, 0, 0);
+            const url = c.toDataURL('image/png');
+            return url.slice(url.indexOf(',') + 1);
+        } catch (e) {
+            return '';
+        }
     }
 
     async handleReportPicture(messageDiv, btn) {
