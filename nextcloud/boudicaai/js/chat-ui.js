@@ -2001,19 +2001,33 @@ class ChatUI {
     //    "report #<audit id> image" like a rating; the server flags the answer
     //    for an administrator (Security Risk Alerts), only this user's own.
     addPictureReportButtons(html) {
-        return html.replace(/(<img\b[^>]*\bsrc="[^"]*\/generated\/[0-9a-f]+\.(?:png|jpg|webp)"[^>]*>)/g,
+        html = html.replace(/(<img\b[^>]*\bsrc="[^"]*\/generated\/[0-9a-f]+\.(?:png|jpg|webp)"[^>]*>)/g,
             '$1<span class="ai-picture-caption">AI-generated picture</span>'
             + '<button type="button" class="btn-message-action report-picture-btn" data-action="report-picture" '
             + 'title="Report this picture to an administrator">Report picture</button>'
             + '<button type="button" class="btn-message-action edit-picture-btn" data-action="edit-picture" '
             + 'title="Say how to change this picture in your next message">Edit this picture</button>');
+        return this.useKeptPictures(html);
+    }
+
+    // Pictures as bytes (2026-12-11): a picture this page holds (chat-api.js
+    // keepPictures()) is shown from memory; its link would no longer work, as
+    // the server deleted its copy when it sent the bytes.
+    useKeptPictures(html) {
+        if (!this.api || !this.api.pictures || !this.api.pictures.size) return html;
+        return html.replace(/(<img\b[^>]*\bsrc=")([^"]*(\/generated\/[0-9a-f]+\.(?:png|jpg|webp)))(")/g,
+            (m, before, src, key, after) => {
+                const kept = this.api.keptPicture(key);
+                return kept ? before + kept.objectUrl + after + ' data-generated="' + key + '"' : m;
+            });
     }
 
     // Picture edits (2026-12-10). "Edit this picture" chooses a picture; your
     // next message says how to change it. Without a choice, a picture in the
     // latest answer goes back with the next message, so "make it night" right
     // after a picture works. The server only uses it when the message asks
-    // for a change. The copy is taken from the picture on screen (the server
+    // for a change. The page's own copy of the picture goes (chat-api.js
+    // keepPictures()); failing that, a copy of the picture on screen (the server
     // deletes its own copy soon after showing it).
     handleEditPicture(btn) {
         let img = btn.previousElementSibling;
@@ -2040,7 +2054,14 @@ class ChatUI {
         if (!img || !img.isConnected) {
             const answers = document.querySelectorAll('.message.assistant:not(.typing)');
             const last = answers[answers.length - 1];
-            img = last ? last.querySelector('img[src*="/generated/"]') : null;
+            img = last ? last.querySelector('img[data-generated], img[src*="/generated/"]') : null;
+        }
+        // The exact picture, if this page holds it (chat-api.js keepPictures()).
+        if (img && this.api && this.api.keptPicture) {
+            const src = img.getAttribute('src') || '';
+            const at = src.indexOf('/generated/');
+            const kept = this.api.keptPicture(img.getAttribute('data-generated') || (at >= 0 ? src.slice(at) : ''));
+            if (kept) return kept.b64;
         }
         if (!img || !img.complete || !img.naturalWidth) return '';
         try {

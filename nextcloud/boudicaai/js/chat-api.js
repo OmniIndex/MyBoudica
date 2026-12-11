@@ -6,6 +6,8 @@
 class ChatAPI {
     constructor(auth) {
         this.auth = auth;
+        // Pictures of answers, by their /generated/ link (keepPictures()).
+        this.pictures = new Map();
         
         // API Configuration: ALWAYS use direct CGI endpoint via Apache FastCGI
         // SAML authentication is handled separately by Flask on port 5000
@@ -157,6 +159,41 @@ class ChatAPI {
         this._editPicture = b64 ? { chatId, b64 } : null;
     }
 
+    // Pictures as bytes (2026-12-11). With inline_pictures the final chunk
+    // carries the answer's pictures ("pictures": [{url, mime, b64}]) and the
+    // server deletes its copy as it sends them. Kept here by their /generated/
+    // link while the page is open: shown from memory (chat-ui.js
+    // useKeptPictures()) and sent back exactly as they came, C2PA record and
+    // all, for the next edit (takePictureForEdit()). The newest 20 only.
+    keepPictures(chunk) {
+        if (!chunk || !Array.isArray(chunk.pictures)) return;
+        for (const p of chunk.pictures) {
+            if (!p || typeof p.url !== 'string' || typeof p.b64 !== 'string') continue;
+            try {
+                const bin = atob(p.b64);
+                const bytes = new Uint8Array(bin.length);
+                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                const mime = p.mime || 'image/png';
+                const old = this.pictures.get(p.url);
+                if (old) URL.revokeObjectURL(old.objectUrl);
+                this.pictures.delete(p.url);
+                this.pictures.set(p.url, { b64: p.b64, mime,
+                    objectUrl: URL.createObjectURL(new Blob([bytes], { type: mime })) });
+            } catch (e) {
+                console.warn('Picture could not be kept:', e);
+            }
+        }
+        while (this.pictures.size > 20) {
+            const [url, entry] = this.pictures.entries().next().value;
+            URL.revokeObjectURL(entry.objectUrl);
+            this.pictures.delete(url);
+        }
+    }
+
+    keptPicture(url) {
+        return (url && this.pictures.get(url)) || null;
+    }
+
     async sendMessage(chatId, message, onStream = null, files = null, options = null) {
         try {
             const sessionToken = this.auth.getSessionToken();
@@ -240,6 +277,8 @@ class ChatAPI {
             formData.append('use_rag', localStorage.getItem('boudica_use_rag') || 'true');
             if (options?.verbatim_rag) formData.append('verbatim_rag', 'true');
             if (options?.private) formData.append('private', 'true');
+            // The answer's pictures come back as bytes (keepPictures()).
+            if (onStream) formData.append('inline_pictures', 'true');
             // A repeating Action's last good run (scheduler.js): mail since then only.
             if (options?.mail_since) formData.append('mail_since', String(options.mail_since));
 
@@ -390,6 +429,8 @@ class ChatAPI {
             verbatim_rag: options?.verbatim_rag || false,
             private: options?.private || false
         };
+        // The answer's pictures come back as bytes (keepPictures()).
+        if (onStream) requestBody.inline_pictures = true;
         // A repeating Action's last good run (scheduler.js): mail since then only.
         if (options?.mail_since) requestBody.mail_since = String(options.mail_since);
         if (this._editPicture && this._editPicture.chatId === chatId) {
@@ -834,6 +875,7 @@ class ChatAPI {
 
                         // Final response (no type field)
                         if (chunk.response !== undefined) {
+                            this.keepPictures(chunk);
                             // PDF generation: trigger browser download instead of showing text
                             if (chunk.pdf_base64) {
                                 this.triggerPdfDownload(chunk.pdf_base64, chunk.pdf_filename || 'document.pdf');
@@ -919,6 +961,7 @@ class ChatAPI {
                     }
                     
                     if (chunk.response !== undefined) {
+                        this.keepPictures(chunk);
                         // PDF document: trigger browser download
                         if (chunk.pdf_base64) {
                             this.triggerPdfDownload(chunk.pdf_base64, chunk.pdf_filename || 'document.pdf');
