@@ -18,6 +18,7 @@ use OCP\AppFramework\Bootstrap\IBootstrap;
 use OCP\AppFramework\Bootstrap\IRegistrationContext;
 use OCP\AppFramework\Http\Events\BeforeTemplateRenderedEvent;
 use OCP\User\Events\UserFirstTimeLoggedInEvent;
+use OCP\User\Events\UserLoggedInEvent;
 
 class Application extends App implements IBootstrap {
     public const APP_ID = 'boudicaai';
@@ -63,6 +64,9 @@ class Application extends App implements IBootstrap {
         // own docblock. Previously only ever set up once, by hand, for a
         // single test account.
         $context->registerEventListener(UserFirstTimeLoggedInEvent::class, RagStorageMountListener::class);
+        // J-7f (2026-12-22): the folder is named by the Boudica person id and
+        // asked of Boudica; if it couldn't answer, the next sign-in retries.
+        $context->registerEventListener(UserLoggedInEvent::class, RagStorageMountListener::class);
 
         // Nextcloud's AI tasks (Mail's thread summary, smart replies, ...) on
         // Boudica (2026-11-16, Boudica Mail phase 3c): only once an admin has

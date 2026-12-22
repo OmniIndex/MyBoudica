@@ -621,9 +621,17 @@ docker compose exec -u www-data -T nextcloud php occ config:app:set boudicaai ap
 # same pattern as the existing verify-bot/distill-bot service accounts -
 # idempotent via ON CONFLICT, and the key itself is stable across re-runs
 # since BOUDICA_TALKBOT_API_KEY only gets generated once into .env.
-docker run --rm --network boudica_shared -e PGPASSWORD="$BOUDICA_SLM_DBA_PASSWORD" \
-    postgres:17 psql -h postgres -U boudislm_dba -d boudislm -v ON_ERROR_STOP=0 -c \
-    "INSERT INTO boudislm.api_keys (api_key, key_name, user_id, is_active) VALUES ('${BOUDICA_TALKBOT_API_KEY}', 'MyBoudica Talk bot service account', 'talkbot@boudica.local', true) ON CONFLICT (api_key) DO NOTHING;"
+# Kept only as its SHA-256 hash + a hint (engine src/api_key_hash.hpp; the key
+# itself stays in .env and the app config). The owner is named by address
+# here; Boudica moves the row to the bot's person id at its first use
+# (J-7h, slm_cgi_utils.cpp attach_person), so no address stays in api_keys.
+docker run --rm -i --network boudica_shared -e PGPASSWORD="$BOUDICA_SLM_DBA_PASSWORD" \
+    postgres:17 psql -q -h postgres -U boudislm_dba -d boudislm -v ON_ERROR_STOP=0 -v key="${BOUDICA_TALKBOT_API_KEY}" <<'SQL'
+INSERT INTO boudislm.api_keys (key_hash, key_hint, key_name, user_id, is_active)
+SELECT encode(sha256(convert_to(:'key', 'UTF8')), 'hex'), left(:'key', 8) || '...' || right(:'key', 4),
+       'MyBoudica Talk bot service account', 'talkbot@boudica.local', true
+WHERE NOT EXISTS (SELECT 1 FROM boudislm.api_keys WHERE key_hash = encode(sha256(convert_to(:'key', 'UTF8')), 'hex') OR api_key = :'key');
+SQL
 docker compose exec -u www-data -T nextcloud php occ config:app:set boudicaai api_key \
     --value="${BOUDICA_TALKBOT_API_KEY}"
 docker compose exec -u www-data -T nextcloud php occ config:app:set boudicaai user_id \
