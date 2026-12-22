@@ -28,7 +28,7 @@ services:
     restart: unless-stopped
 
   nextcloud:
-    image: git.omniindex.io:5050/omniindex/boudica-collabora/nextcloud:latest
+    image: ${BOUDICA_REGISTRY:-git.omniindex.io:5050/omniindex}/boudica-collabora/nextcloud:${BOUDICA_IMAGE_TAG:-latest}
     mem_limit: 8g   # PHP2Shell interim mitigation 2026-10-21, with zz-php2shell.ini (memory_limit=-1)
     build:
       context: ./nextcloud
@@ -104,7 +104,7 @@ services:
     restart: unless-stopped
 
   nextcloud-cron:
-    image: git.omniindex.io:5050/omniindex/boudica-collabora/nextcloud:latest
+    image: ${BOUDICA_REGISTRY:-git.omniindex.io:5050/omniindex}/boudica-collabora/nextcloud:${BOUDICA_IMAGE_TAG:-latest}
     build:
       context: ./nextcloud
       args:
@@ -150,7 +150,7 @@ services:
     restart: unless-stopped
 
   collabora:
-    image: git.omniindex.io:5050/omniindex/boudica-collabora/collabora:latest
+    image: ${BOUDICA_REGISTRY:-git.omniindex.io:5050/omniindex}/boudica-collabora/collabora:${BOUDICA_IMAGE_TAG:-latest}
     build:
       context: ./collabora
       args:
@@ -217,7 +217,7 @@ services:
     # build-machine policy - see project-myboudica-integration-plan-20260905
     # Phase 6) needs a real registry path to pull from, same as
     # nextcloud/collabora/signaling below.
-    image: git.omniindex.io:5050/omniindex/boudica-collabora/janus:latest
+    image: ${BOUDICA_REGISTRY:-git.omniindex.io:5050/omniindex}/boudica-collabora/janus:${BOUDICA_IMAGE_TAG:-latest}
     build:
       context: ../../vendor/nextcloud-spreed-signaling/docker/janus
     # Janus does a startup self-test STUN request against the configured
@@ -242,7 +242,7 @@ services:
     restart: unless-stopped
 
   signaling:
-    image: git.omniindex.io:5050/omniindex/boudica-collabora/signaling:latest
+    image: ${BOUDICA_REGISTRY:-git.omniindex.io:5050/omniindex}/boudica-collabora/signaling:${BOUDICA_IMAGE_TAG:-latest}
     build:
       context: ../../vendor/nextcloud-spreed-signaling
       dockerfile: ../../product_templates/collabora/signaling/Dockerfile
