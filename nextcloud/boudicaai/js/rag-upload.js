@@ -1,6 +1,16 @@
 // rag-upload.js — Boudica RAG Document Upload UI
-// Handles file upload, directory listing, and deletion within the user's
-// domain-isolated corpus folder (/mnt/boudica/corpus/<domain>/public/).
+// Handles file upload, directory listing, folder creation, and deletion
+// within the user's domain-isolated corpus root (/var/boudica/corpus/<domain>/).
+//
+// Uploads always target whichever folder is currently open (`currentPath`,
+// driven by breadcrumb/folder navigation) - there is no separately-typed
+// destination field. The corpus root is NOT forced under a "public"
+// subfolder: the ingestion daemons classify content by folder-name
+// convention (public/, confidential/, restricted/, internal/,
+// departments/<name>/, roles/<name>/), and anything that matches none of
+// these is private by default (see rag_upload.cpp / rag_watcher_daemon.cpp
+// for the enforcement side) - so users need to be able to browse and create
+// folders at the true root, not just inside a folder that was always public.
 //
 // Depends on:
 //   - saml-auth.js  → getCurrentUserId()
@@ -18,9 +28,11 @@
 
     // Authorization header for /cgi-bin/rag_upload, which verifies the caller
     // from this token instead of trusting the user_id field (2026-09-24).
-    // saml-auth.js keeps the current token in localStorage.boudica_session.token,
-    // so it's read on every call. Ported from chat_interface 2026-10-08:
-    // without it every KB call here got "Sign in required".
+    // saml-auth.js keeps the current Keycloak access token in
+    // localStorage.boudica_session.token, refreshing it in place, so it's read
+    // on every call. local-auth.js's placeholder is skipped: that single-user
+    // build has no real token, and its Apache config opts in to trusting
+    // user_id instead (BOUDICA_RAG_UPLOAD_TRUST_USER_ID).
     function authHeaders() {
         try {
             const session = JSON.parse(localStorage.getItem('boudica_session') || '{}');
@@ -35,7 +47,7 @@
     // -----------------------------------------------------------------------
     // State
     // -----------------------------------------------------------------------
-    let currentPath = '';          // relative path inside public/ currently viewed
+    let currentPath = '';          // relative path (from the corpus root) currently viewed
 
     // -----------------------------------------------------------------------
     // DOM helpers (always query lazily so we don't break if panel not present)
@@ -310,15 +322,16 @@
         const userId = getUserId();
         const validFiles = Array.from(files).filter(f => f.size <= MAX_FILE_MB * 1024 * 1024);
 
-        let uploaded = 0;
-        let errors   = 0;
-        let idx      = 0;
+        let uploaded  = 0;
+        let errors    = 0;
+        let idx       = 0;
+        let lastError = '';   // first failure's message, shown in the summary below
 
         function next() {
             if (idx >= validFiles.length) {
                 setLoading(false);
                 let msg = `Uploaded ${uploaded} file(s).`;
-                if (errors  > 0) msg += ` ${errors} error(s).`;
+                if (errors  > 0) msg += ` ${errors} error(s)${lastError ? ': ' + lastError : ''}.`;
                 if (oversized > 0) msg += ` ${oversized} skipped (too large).`;
                 showStatus(msg, errors > 0 ? 'warn' : 'success');
                 loadDirectory(currentPath);
@@ -354,25 +367,81 @@
             })
             .then(r => r.json())
             .then(data => {
-                if (data.success && data.saved > 0) uploaded += data.saved;
-                else errors++;
+                if (data.success && data.saved > 0) {
+                    uploaded += data.saved;
+                } else {
+                    errors++;
+                    if (!lastError) lastError = data.error || 'unknown error';
+                }
                 next();
             })
-            .catch(() => { errors++; next(); });
+            .catch(err => {
+                errors++;
+                if (!lastError) lastError = 'network error (' + err.message + ')';
+                next();
+            });
         }
 
         next();
     }
 
-    function deleteFile(relFilePath) {
+    /** Create a new folder inside the currently-open directory. */
+    function createFolder() {
+        const userId = getUserId();
+        if (!userId || userId === 'anonymous') {
+            showStatus('Not authenticated.', 'error');
+            return;
+        }
+        const name = prompt(
+            'New folder name (inside "' + (currentPath || '/') + '").\n\n' +
+            'Folder names public, confidential, restricted, internal, ' +
+            'departments/<name>, or roles/<name> control who can see the ' +
+            'contents. Any other name is private until explicitly shared.'
+        );
+        if (!name) return;
+        const trimmed = name.trim();
+        if (!trimmed) return;
+
+        const folderPath = currentPath
+            ? (currentPath.replace(/\/$/, '') + '/' + trimmed)
+            : trimmed;
+
+        const form = new FormData();
+        form.append('user_id', userId);
+        form.append('action', 'mkdir');
+        form.append('folder_path', folderPath);
+
+        setLoading(true);
+        fetch(UPLOAD_ENDPOINT, { method: 'POST', credentials: 'same-origin', headers: authHeaders(), body: form })
+            .then(r => r.json())
+            .then(data => {
+                setLoading(false);
+                if (data.success) {
+                    showStatus('Folder created.', 'success');
+                    loadDirectory(currentPath);
+                } else {
+                    showStatus(data.error || 'Failed to create folder.', 'error');
+                }
+            })
+            .catch(err => {
+                setLoading(false);
+                showStatus('Network error: ' + err.message, 'error');
+            });
+    }
+
+    /** Delete a file, or a folder (and everything inside it) recursively. */
+    function deleteEntry(relPath, isDir) {
         const userId = getUserId();
         if (!userId) return;
-        if (!confirm(`Delete "${relFilePath}"?`)) return;
+        const msg = isDir
+            ? `Delete folder "${relPath}" and everything inside it? This cannot be undone.`
+            : `Delete "${relPath}"?`;
+        if (!confirm(msg)) return;
 
         const form = new FormData();
         form.append('user_id',   userId);
         form.append('action',    'delete');
-        form.append('file_path', relFilePath);
+        form.append('file_path', relPath);
 
         setLoading(true);
         fetch(UPLOAD_ENDPOINT, { method: 'POST', credentials: 'same-origin', headers: authHeaders(), body: form })
@@ -384,6 +453,43 @@
                     loadDirectory(currentPath);
                 } else {
                     showStatus(data.error || 'Delete failed.', 'error');
+                }
+            })
+            .catch(err => {
+                setLoading(false);
+                showStatus('Network error: ' + err.message, 'error');
+            });
+    }
+
+    /** Rename a file or folder in place (keeps it in the same parent folder). */
+    function renameEntry(relPath, currentName, isDir) {
+        const userId = getUserId();
+        if (!userId) return;
+
+        const newName = prompt(`Rename "${currentName}" to:`, currentName);
+        if (!newName) return;
+        const trimmed = newName.trim();
+        if (!trimmed || trimmed === currentName) return;
+
+        const parentPath = relPath.slice(0, relPath.length - currentName.length).replace(/\/$/, '');
+        const newPath = parentPath ? (parentPath + '/' + trimmed) : trimmed;
+
+        const form = new FormData();
+        form.append('user_id',  userId);
+        form.append('action',   'rename');
+        form.append('old_path', relPath);
+        form.append('new_path', newPath);
+
+        setLoading(true);
+        fetch(UPLOAD_ENDPOINT, { method: 'POST', credentials: 'same-origin', headers: authHeaders(), body: form })
+            .then(r => r.json())
+            .then(data => {
+                setLoading(false);
+                if (data.success) {
+                    showStatus('Renamed.', 'success');
+                    loadDirectory(currentPath);
+                } else {
+                    showStatus(data.error || 'Rename failed.', 'error');
                 }
             })
             .catch(err => {
@@ -404,7 +510,7 @@
         const root = document.createElement('span');
         root.className = 'rag-bc-segment rag-bc-link';
         root.textContent = domain || 'corpus';
-        root.title = '/mnt/boudica/corpus/' + (domain || '') + '/public';
+        root.title = 'Knowledge Base';
         root.addEventListener('click', () => navigateTo(''));
         bc.appendChild(root);
 
@@ -494,15 +600,19 @@
                 ins.innerHTML = '<svg width="12" height="12" viewBox="0 0 20 20"></svg>';
             }
 
+            const isDir = entry.type === 'dir';
+
+            const ren = document.createElement('button');
+            ren.className = 'btn btn-icon-sm rag-rename-btn';
+            ren.title = isDir ? 'Rename folder' : 'Rename file';
+            ren.innerHTML = '<svg width="12" height="12" viewBox="0 0 20 20" fill="none"><path d="M4 14.5V16h1.5l8.4-8.4-1.5-1.5L4 14.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M12.7 4.7l1.5 1.5 1.3-1.3a1 1 0 0 0 0-1.4l-.1-.1a1 1 0 0 0-1.4 0l-1.3 1.3z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+            ren.addEventListener('click', (e) => { e.stopPropagation(); renameEntry(relFull, entry.name, isDir); });
+
             const del = document.createElement('button');
             del.className = 'btn btn-icon-sm rag-delete-btn';
-            del.title = entry.type === 'dir' ? 'Cannot delete folders from here' : 'Delete file';
+            del.title = isDir ? 'Delete folder (and everything inside it)' : 'Delete file';
             del.innerHTML = '<svg width="12" height="12" viewBox="0 0 20 20" fill="none"><path d="M6 6l8 8M14 6l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
-            if (entry.type === 'dir') {
-                del.disabled = true;
-            } else {
-                del.addEventListener('click', () => deleteFile(relFull));
-            }
+            del.addEventListener('click', (e) => { e.stopPropagation(); deleteEntry(relFull, isDir); });
 
             // Make file rows draggable into the chat input
             if (entry.type === 'file') {
@@ -526,7 +636,7 @@
                 });
             }
 
-            row.append(icon, name, meta, ins, del);
+            row.append(icon, name, meta, ins, ren, del);
             tree.appendChild(row);
         }
     }
@@ -608,12 +718,14 @@
             dropZone.addEventListener('drop', e => {
                 e.preventDefault();
                 dropZone.classList.remove('drag-over');
-                const subfolder = (el('ragSubfolder') || {}).value || '';
+                // Uploads always land in whichever folder is currently open,
+                // not a separately-typed path - see currentPath, driven by
+                // breadcrumb/folder-row navigation.
                 const items = e.dataTransfer && e.dataTransfer.items;
                 if (items && items.length > 0) {
                     // Use FileSystem API to recursively traverse dropped directories,
                     // preserving the full folder structure as rel_path on the server.
-                    collectDroppedEntries(items, subfolder)
+                    collectDroppedEntries(items, currentPath)
                         .then(fileEntries => {
                             if (fileEntries.length > 0) {
                                 uploadFileEntries(fileEntries, 0);
@@ -623,27 +735,25 @@
                         });
                 } else if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
                     // Fallback for browsers without DataTransferItemList
-                    uploadFiles(e.dataTransfer.files, subfolder);
+                    uploadFiles(e.dataTransfer.files, currentPath);
                 }
             });
         }
 
-        // File picker button (single files or multiple)
+        // File picker button (single files or multiple) — uploads into currentPath
         const filePicker = el('ragFilePicker');
         if (filePicker) {
             filePicker.addEventListener('change', () => {
-                const subfolder = (el('ragSubfolder') || {}).value || '';
-                if (filePicker.files.length > 0) uploadFiles(filePicker.files, subfolder);
+                if (filePicker.files.length > 0) uploadFiles(filePicker.files, currentPath);
                 filePicker.value = ''; // reset so same file can be re-selected
             });
         }
 
-        // Folder picker button (preserves directory structure)
+        // Folder picker button (preserves directory structure) — uploads into currentPath
         const folderPicker = el('ragFolderPicker');
         if (folderPicker) {
             folderPicker.addEventListener('change', () => {
-                const subfolder = (el('ragSubfolder') || {}).value || '';
-                if (folderPicker.files.length > 0) uploadFiles(folderPicker.files, subfolder);
+                if (folderPicker.files.length > 0) uploadFiles(folderPicker.files, currentPath);
                 folderPicker.value = '';
             });
         }
@@ -664,6 +774,12 @@
                 const fp = el('ragFolderPicker');
                 if (fp) fp.click();
             });
+        }
+
+        // New Folder button
+        const newFolderBtn = el('ragNewFolderBtn');
+        if (newFolderBtn) {
+            newFolderBtn.addEventListener('click', createFolder);
         }
 
         // Refresh button

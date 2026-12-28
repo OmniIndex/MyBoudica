@@ -29,9 +29,10 @@ use Psr\Log\LoggerInterface;
  *
  * Credentials only ever go to hosts on the admin list (app config
  * boudicaai/mail_digest_hosts, default mail.myboudica.com), over HTTPS.
- * For a local test box only, an admin can point all of them at one internal
- * address instead (app config boudicaai/mail_digest_base_url, e.g.
- * http://172.17.0.1:8187); leave it unset on real servers.
+ * When the mail server runs on this same box, app config
+ * boudicaai/mail_digest_base_url sends them all to its internal address
+ * instead (the installer sets http://mail-digest:8080, Docker network only).
+ * Leave it unset when the mail server is another machine: it is plain HTTP.
  */
 class MailDigestService {
 
@@ -119,6 +120,9 @@ class MailDigestService {
                 'auth' => [$email, $password],
                 'timeout' => 15,
                 'http_errors' => false,
+                // The mail server can have a private address (one-box installs);
+                // only hosts on the admin's list ever get here.
+                'nextcloud' => ['allow_local_address' => true],
                 'headers' => ['Accept' => 'application/json'],
             ]);
             $status = $resp->getStatusCode();
@@ -177,6 +181,9 @@ class MailDigestService {
                     'auth' => [$mb['email'], $mb['password']],
                     'timeout' => 15,
                     'http_errors' => false,
+                    // The mail server can have a private address (one-box installs);
+                    // only hosts on the admin's list ever get here.
+                    'nextcloud' => ['allow_local_address' => true],
                     'headers' => ['Accept' => 'application/json', 'Content-Type' => 'application/json'],
                     'body' => json_encode(['id' => $id, 'action' => $action]),
                 ]);

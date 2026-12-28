@@ -99,7 +99,9 @@ class RagStorageMountListener implements IEventListener {
             // Not encrypted (2026-12-06): this folder is the Boudica knowledge base,
             // read straight from disk by the ingester; Nextcloud encrypts external
             // storage unless the mount says encrypt = false (strictly false).
-            ['enable_sharing' => false, 'encrypt' => false],
+            // Look for changes on disk (1 = once per visit): Boudica adds files here
+            // itself, and by default Nextcloud would never notice them.
+            ['enable_sharing' => false, 'encrypt' => false, 'filesystem_check_changes' => 1],
             [$uid],
             null,
         );
@@ -134,10 +136,14 @@ class RagStorageMountListener implements IEventListener {
                 'json' => ['talk_user' => $email],
                 'timeout' => 15,
                 'verify' => false,
+                // Boudica is on the private network: without this Nextcloud
+                // refuses the call ("violates local access rules").
+                'nextcloud' => ['allow_local_address' => true],
             ]);
             $data = json_decode((string)$response->getBody(), true);
         } catch (\Throwable $e) {
-            $this->logger->warning('RagStorageMountListener: Boudica did not answer, knowledge base mounted at a later sign-in', ['app' => 'boudicaai']);
+            // The kind of error only: its text can hold the person's address.
+            $this->logger->warning('RagStorageMountListener: Boudica did not answer (' . get_class($e) . '), knowledge base mounted at a later sign-in', ['app' => 'boudicaai']);
             return null;
         }
         $folder = is_array($data) && ($data['success'] ?? false) ? (string)($data['folder'] ?? '') : '';

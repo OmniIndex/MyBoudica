@@ -220,7 +220,7 @@ fi
 # username itself whenever it looks like an email address, rather than
 # assuming a noreply@$BOUDICA_DOMAIN address that was never actually
 # registered with the upstream provider.
-if [[ "$SMTP_RELAYHOST_USERNAME" == *@* ]]; then
+if [[ "${SMTP_RELAYHOST_USERNAME:-}" == *@* ]]; then   # unset when no relay was given
     MAIL_FROM_LOCAL="${SMTP_RELAYHOST_USERNAME%%@*}"
     MAIL_FROM_DOMAIN="${SMTP_RELAYHOST_USERNAME#*@}"
 else
@@ -321,7 +321,18 @@ persist_env_var BOUDICA_WHITEBOARD_LOCAL_PORT "$BOUDICA_WHITEBOARD_LOCAL_PORT"
 # profile unset (nginx excluded) and layers the extra_hosts override on top.
 if [[ "$EXTERNAL_PROXY" == "true" ]]; then
     persist_env_var COMPOSE_PROFILES ""
-    persist_env_var COMPOSE_FILE "docker-compose.yml:docker-compose.external-proxy.yml"
+    # BOUDICA_LOCAL_CA_FILE (boudica_slm's installer, --local): the sites'
+    # certificate comes from that box's own CA, so the containers that call
+    # the public name must trust it.
+    if [[ -n "${BOUDICA_LOCAL_CA_FILE:-}" ]]; then
+        [[ -s "$BOUDICA_LOCAL_CA_FILE" ]] || die "BOUDICA_LOCAL_CA_FILE: $BOUDICA_LOCAL_CA_FILE not found."
+        persist_env_var BOUDICA_LOCAL_CA_FILE "$BOUDICA_LOCAL_CA_FILE"
+        persist_env_var BOUDICA_LOCAL_CA_HASH "$(openssl x509 -hash -noout -in "$BOUDICA_LOCAL_CA_FILE")"
+        persist_env_var BOUDICA_LOCAL_MAIL_HOST "${BOUDICA_LOCAL_MAIL_HOST:-mail.${BOUDICA_DOMAIN#my.}}"
+        persist_env_var COMPOSE_FILE "docker-compose.yml:docker-compose.external-proxy.yml:docker-compose.local-ca.yml"
+    else
+        persist_env_var COMPOSE_FILE "docker-compose.yml:docker-compose.external-proxy.yml"
+    fi
 else
     persist_env_var COMPOSE_PROFILES "bundled-proxy"
     persist_env_var COMPOSE_FILE "docker-compose.yml"
@@ -503,6 +514,16 @@ NEXTCLOUD_REDIRECT_URI="https://${BOUDICA_DOMAIN}:${BOUDICA_HTTPS_PORT}/apps/bou
 # URL, so Keycloak's allowlist has to match the whole /logout* range
 # rather than one exact string.
 NEXTCLOUD_LOGOUT_REDIRECT_URI="https://${BOUDICA_DOMAIN}:${BOUDICA_HTTPS_PORT}/logout*"
+NEXTCLOUD_REDIRECT_URIS="\"${NEXTCLOUD_REDIRECT_URI}\""
+NEXTCLOUD_WEB_ORIGINS="\"https://${BOUDICA_DOMAIN}:${BOUDICA_HTTPS_PORT}\""
+# Keycloak compares addresses as text. Nextcloud writes ":443" (OVERWRITEHOST),
+# but browsers always drop it, so "Log out" was refused ("Invalid redirect
+# uri"): on the standard port both forms are registered.
+if [[ "$BOUDICA_HTTPS_PORT" == 443 ]]; then
+    NEXTCLOUD_LOGOUT_REDIRECT_URI+="##https://${BOUDICA_DOMAIN}/logout*"
+    NEXTCLOUD_REDIRECT_URIS+=",\"https://${BOUDICA_DOMAIN}/apps/boudicaai/keycloak/callback\""
+    NEXTCLOUD_WEB_ORIGINS+=",\"https://${BOUDICA_DOMAIN}\""
+fi
 
 # boudica_slm's Keycloak container always sets KC_HTTP_RELATIVE_PATH=/kc
 # (see that project's product_templates/multiuser/docker-compose.yml and
@@ -537,7 +558,7 @@ if [[ "$EXISTING_CLIENT" == "[]" ]]; then
     docker run --rm --network boudica_shared curlimages/curl:latest -s -o /dev/null \
         -H "Authorization: Bearer ${KC_ADMIN_TOKEN}" -H "Content-Type: application/json" \
         -X POST "http://keycloak:8080/kc/admin/realms/boudica/clients" \
-        -d "{\"clientId\":\"boudica-nextcloud\",\"name\":\"Boudica Nextcloud Login\",\"enabled\":true,\"publicClient\":true,\"protocol\":\"openid-connect\",\"standardFlowEnabled\":true,\"implicitFlowEnabled\":false,\"directAccessGrantsEnabled\":false,\"serviceAccountsEnabled\":false,\"redirectUris\":[\"${NEXTCLOUD_REDIRECT_URI}\"],\"webOrigins\":[\"https://${BOUDICA_DOMAIN}:${BOUDICA_HTTPS_PORT}\"],\"attributes\":{\"pkce.code.challenge.method\":\"S256\",\"post.logout.redirect.uris\":\"${NEXTCLOUD_LOGOUT_REDIRECT_URI}\"}}"
+        -d "{\"clientId\":\"boudica-nextcloud\",\"name\":\"Boudica Nextcloud Login\",\"enabled\":true,\"publicClient\":true,\"protocol\":\"openid-connect\",\"standardFlowEnabled\":true,\"implicitFlowEnabled\":false,\"directAccessGrantsEnabled\":false,\"serviceAccountsEnabled\":false,\"redirectUris\":[${NEXTCLOUD_REDIRECT_URIS}],\"webOrigins\":[${NEXTCLOUD_WEB_ORIGINS}],\"attributes\":{\"pkce.code.challenge.method\":\"S256\",\"post.logout.redirect.uris\":\"${NEXTCLOUD_LOGOUT_REDIRECT_URI}\"}}"
     echo "Created Keycloak client 'boudica-nextcloud' (redirect: ${NEXTCLOUD_REDIRECT_URI})."
 else
     # Self-healing re-run for an install created before
@@ -549,8 +570,8 @@ else
     docker run --rm --network boudica_shared curlimages/curl:latest -s -o /dev/null \
         -H "Authorization: Bearer ${KC_ADMIN_TOKEN}" -H "Content-Type: application/json" \
         -X PUT "http://keycloak:8080/kc/admin/realms/boudica/clients/${CLIENT_UUID}" \
-        -d "{\"attributes\":{\"pkce.code.challenge.method\":\"S256\",\"post.logout.redirect.uris\":\"${NEXTCLOUD_LOGOUT_REDIRECT_URI}\"}}"
-    echo "Keycloak client 'boudica-nextcloud' already exists - refreshed its logout-redirect attribute."
+        -d "{\"redirectUris\":[${NEXTCLOUD_REDIRECT_URIS}],\"webOrigins\":[${NEXTCLOUD_WEB_ORIGINS}],\"attributes\":{\"pkce.code.challenge.method\":\"S256\",\"post.logout.redirect.uris\":\"${NEXTCLOUD_LOGOUT_REDIRECT_URI}\"}}"
+    echo "Keycloak client 'boudica-nextcloud' already exists - refreshed its allowed addresses."
 fi
 
 # --- 5. Bring the stack up ----------------------------------------------------
@@ -599,12 +620,38 @@ docker compose exec -T nextcloud chown www-data:www-data /var/www/html/custom_ap
 # installed from the app store - boudicaai's DigestPollJob queries Talk's
 # own oc_talk_attendees table directly and fatals every 5 minutes without
 # it (confirmed live - this table doesn't exist until spreed is installed).
-docker compose exec -u www-data -T nextcloud php occ app:install spreed || true
+# Every install gets every app (2026-12-24, user decision), whatever the
+# hardware: an app whose service is off says so when it is opened.
+# files_external (ships with Nextcloud) is what the "Boudica AI Knowledge
+# Base" folder is mounted with; Calendar and Tasks hold call action items and
+# meeting briefs; Mail is where Boudica Mail mailboxes are added.
+MISSING_APPS=""
+for app in spreed calendar mail tasks libresign; do
+    for _try in 1 2 3; do
+        docker compose exec -u www-data -T nextcloud php occ app:install "$app" \
+            || docker compose exec -u www-data -T nextcloud php occ app:enable "$app" \
+            || { [[ $_try == 3 ]] && MISSING_APPS+=" $app"; sleep 10; continue; }
+        break
+    done
+done
+[[ -z "$MISSING_APPS" ]] || warn "Not installed (is the Nextcloud app store reachable?):$MISSING_APPS"
 
-docker compose exec -u www-data -T nextcloud php occ app:enable boudicaai
-docker compose exec -u www-data -T nextcloud php occ app:enable boudicaagent
-docker compose exec -u www-data -T nextcloud php occ app:enable boudicacode
-docker compose exec -u www-data -T nextcloud php occ app:enable boudicadashboard
+for app in files_external boudicaai boudicaagent boudicacode boudicadashboard boudicanarrate boudicapod; do
+    docker compose exec -u www-data -T nextcloud php occ app:enable "$app"
+done
+
+# LibreSign's own tools (Java, JSignPdf, PDFtk) and the root certificate it
+# signs with. An existing root certificate is kept: replacing it would leave
+# documents already signed without their issuer.
+if [[ " $MISSING_APPS " != *" libresign "* ]]; then
+    docker compose exec -u www-data -T nextcloud php occ libresign:install --java --jsignpdf --pdftk >/dev/null \
+        || warn "LibreSign's signing tools were not downloaded: occ libresign:install --java --jsignpdf --pdftk"
+    if [[ -z "$(docker compose exec -u www-data -T nextcloud php occ config:app:get libresign rootCert 2>/dev/null)" ]]; then
+        docker compose exec -u www-data -T nextcloud php occ libresign:configure:openssl \
+            --cn "${BOUDICA_DOMAIN}" --o "${BOUDICA_DOMAIN}" >/dev/null \
+            || warn "LibreSign has no root certificate yet: Administration settings > LibreSign"
+    fi
+fi
 
 docker compose exec -u www-data -T nextcloud php occ config:app:set boudicaai api_endpoint \
     --value="${BOUDICA_API_ENDPOINT}"
@@ -717,6 +764,9 @@ for _try in 1 2 3 4 5; do
         || docker compose exec -u www-data -T nextcloud php occ app:enable richdocuments \
         || sleep 10
 done
+if [[ -n "${BOUDICA_LOCAL_CA_FILE:-}" ]]; then
+    docker compose exec -u www-data -T nextcloud php occ security:certificates:import /etc/boudica-local-ca.crt
+fi
 docker compose exec -u www-data -T nextcloud php occ config:app:set richdocuments wopi_url \
     --value="https://${BOUDICA_DOMAIN}:${BOUDICA_HTTPS_PORT}"
 docker compose exec -u www-data -T nextcloud php occ richdocuments:activate-config || true

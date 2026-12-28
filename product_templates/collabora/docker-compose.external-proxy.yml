@@ -34,8 +34,14 @@ services:
   # own public IP from behind its own NAT, and this works identically
   # whether or not that's the case, and even before the new DNS records
   # from Phase 2 exist at all.
+  #
+  # The main domain is here too (2026-12-24): Collabora, signaling and the
+  # whiteboard call Nextcloud at https://<domain>, and Nextcloud asks for
+  # Collabora's discovery there. With no public DNS for the name (a --local
+  # install) those calls had nowhere to go.
   nextcloud:
     extra_hosts:
+      - "${BOUDICA_DOMAIN}:host-gateway"
       - "talk.${BOUDICA_DOMAIN}:host-gateway"
       - "whiteboard.${BOUDICA_DOMAIN}:host-gateway"
 
@@ -45,5 +51,18 @@ services:
   # main nextcloud container.
   nextcloud-cron:
     extra_hosts:
+      - "${BOUDICA_DOMAIN}:host-gateway"
       - "talk.${BOUDICA_DOMAIN}:host-gateway"
       - "whiteboard.${BOUDICA_DOMAIN}:host-gateway"
+
+  collabora:
+    extra_hosts:
+      - "${BOUDICA_DOMAIN}:host-gateway"
+
+  signaling:
+    extra_hosts:
+      - "${BOUDICA_DOMAIN}:host-gateway"
+
+  whiteboard:
+    extra_hosts:
+      - "${BOUDICA_DOMAIN}:host-gateway"

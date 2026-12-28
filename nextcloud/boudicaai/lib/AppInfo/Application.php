@@ -84,7 +84,16 @@ class Application extends App implements IBootstrap {
         }
     }
 
+    /** @internal Innermost (20): inside the trash bin and file locks. */
+    public function addStorageWrapper(): void {
+        \OC\Files\Filesystem::addStorageWrapper('boudicaai_kb',
+            [\OCA\BoudicaAi\Storage\KnowledgeBaseStorage::class, 'wrap'], 20);
+    }
+
     public function boot(IBootContext $context): void {
+        // Boudica's own files stay out of the Knowledge Base folder.
+        \OCP\Util::connectHook('OC_Filesystem', 'preSetup', $this, 'addStorageWrapper');
+
         // Without Talk or Mail there is nothing for the "Boudica Mail Digest"
         // page to show (it was "Talk Digest" until 2026-11-13): hide its menu entry (a community MyBoudica has no chat between
         // users, so Talk is never installed there). The entry itself is

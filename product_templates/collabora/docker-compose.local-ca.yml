@@ -1,0 +1,29 @@
+##
+## Added by setup.sh when BOUDICA_LOCAL_CA_FILE is set (boudica_slm's
+## installer with --local): the sites' certificate is signed by that box's own
+## CA. These containers call https://<domain> themselves and check the
+## certificate, so they get the CA. Nextcloud imports the file with
+## occ security:certificates:import (setup.sh). Collabora isn't here: it opens
+## documents from Nextcloud without refusing an unknown CA (tested 2026-12-24,
+## coolwsd 26.04.7), and signaling has skipverify in its server.conf.
+##
+services:
+  # Nextcloud Mail checks the mail server's certificate against the system's
+  # list, not Nextcloud's own: OpenSSL finds the CA there by its hash name. The
+  # mail server's name is in no DNS, so it is given here (cron fetches mail too).
+  nextcloud:
+    extra_hosts:
+      - "${BOUDICA_LOCAL_MAIL_HOST}:host-gateway"
+    volumes:
+      - ${BOUDICA_LOCAL_CA_FILE}:/etc/boudica-local-ca.crt:ro
+      - ${BOUDICA_LOCAL_CA_FILE}:/etc/ssl/certs/${BOUDICA_LOCAL_CA_HASH}.0:ro
+  nextcloud-cron:
+    extra_hosts:
+      - "${BOUDICA_LOCAL_MAIL_HOST}:host-gateway"
+    volumes:
+      - ${BOUDICA_LOCAL_CA_FILE}:/etc/ssl/certs/${BOUDICA_LOCAL_CA_HASH}.0:ro
+  whiteboard:
+    environment:
+      NODE_EXTRA_CA_CERTS: /etc/boudica-local-ca.crt
+    volumes:
+      - ${BOUDICA_LOCAL_CA_FILE}:/etc/boudica-local-ca.crt:ro
