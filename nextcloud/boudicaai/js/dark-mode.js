@@ -30,8 +30,8 @@
         const highlightTheme = document.getElementById('highlightTheme');
         if (highlightTheme) {
             highlightTheme.href = isDark 
-                ? 'https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github-dark.min.css'
-                : 'https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github.min.css';
+                ? 'vendor/github-dark.min.css'
+                : 'vendor/github.min.css';
         }
     }
 

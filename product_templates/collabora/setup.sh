@@ -771,6 +771,19 @@ docker compose exec -u www-data -T nextcloud php occ config:app:set richdocument
     --value="https://${BOUDICA_DOMAIN}:${BOUDICA_HTTPS_PORT}"
 docker compose exec -u www-data -T nextcloud php occ richdocuments:activate-config || true
 
+# MyBoudica contacts nobody by itself (2026-12-30, user decision): no update,
+# subscription, survey or news checks, no lookup server, no outside password
+# check. Updates come from OmniIndex. After the app installs above, which need
+# the app store; the store itself is only contacted when an admin opens it.
+# Not has_internet_connection=false: that would also stop notifications
+# reaching phones, and connections people choose to make (mail) are theirs.
+for app in updatenotification support survey_client nextcloud_announcements app_api; do
+    docker compose exec -u www-data -T nextcloud php occ app:disable "$app" >/dev/null 2>&1 || true
+done
+docker compose exec -u www-data -T nextcloud php occ config:system:set updatechecker --value=false --type=boolean
+docker compose exec -u www-data -T nextcloud php occ config:system:set lookup_server --value=""
+docker compose exec -u www-data -T nextcloud php occ config:app:set password_policy enforceHaveIBeenPwned --value=false --type=boolean
+
 # Default "My Boudica" branding (logo/header/background/favicon + name/
 # slogan/URLs/colors) - pulled from the live eu1.myboudica.com install so a
 # fresh deployment looks the same out of the box instead of stock

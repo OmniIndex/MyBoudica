@@ -2376,7 +2376,6 @@ class ChatUI {
                         }
                     }
                 </style>
-                <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/github.min.css">
             </head>
             <body>
                 <div class="print-header">
