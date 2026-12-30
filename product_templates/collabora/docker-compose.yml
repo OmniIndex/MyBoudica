@@ -117,12 +117,15 @@ services:
     # scheduler of its own - boudicaai's DigestPollJob (5-minute interval)
     # does not run at all without something invoking cron.php periodically.
     #
+    # Every minute, not every 5: Talk's scheduled messages and reminders and
+    # boudicaai's LeftOutboxJob ask for 60 s. Each job keeps its own interval.
+    #
     # user: www-data is required, not cosmetic - cron.php refuses to run as
     # any other user ("Console has to be executed with the user that owns
     # the file config/config.php"), confirmed live: without this, the
     # digest job silently failed every single run, every 5 minutes.
     user: www-data
-    command: ["-c", "while true; do php /var/www/html/cron.php; sleep 300; done"]
+    command: ["-c", "while true; do php /var/www/html/cron.php; sleep 60; done"]
     environment:
       POSTGRES_HOST: postgres
       POSTGRES_DB: nextcloud
