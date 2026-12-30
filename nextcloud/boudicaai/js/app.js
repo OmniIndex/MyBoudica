@@ -1206,6 +1206,8 @@ function _showHelpMessage() {
  * catching real chart requests rather than being exhaustive.
  */
 function appendChartFormatHint(text) {
+    // A /dashboard page has its own way of writing charts.
+    if (/^NAME:\s*dashboard\s*$/mi.test(text)) return text;
     if (!/\b(chart|graph|pie|plot|diagram|histogram|scatter|visuali[sz]e|visualisation|visualization)\b/i.test(text)) {
         return text;
     }

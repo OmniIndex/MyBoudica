@@ -14,6 +14,7 @@ const BUILTIN_RULES = [
     ['pptx', 'PowerPoint presentation'],
     ['xlsx', 'Excel spreadsheet'],
     ['epub', 'EPUB e-book'],
+    ['dashboard', 'dashboard'],   // a web page with its charts inside
 ].map(([name, label]) => ({
     id: 'builtin-' + name,
     name,

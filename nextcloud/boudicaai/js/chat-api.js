@@ -380,10 +380,10 @@ class ChatAPI {
 
             // Dashboard: open interactive HTML in a new tab
             if (data.dashboard_base64) {
-                this.triggerDashboardOpen(data.dashboard_base64, data.dashboard_filename || 'dashboard.html');
+                this.triggerDashboardDownload(data.dashboard_base64, data.dashboard_filename || 'dashboard.html');
                 return {
                     role: 'assistant',
-                    content: '📈 Interactive dashboard generated and opened in a new tab: **' + (data.dashboard_filename || 'dashboard.html') + '**',
+                    content: '📈 Dashboard saved to your downloads. Open it in any browser; it needs no internet: **' + (data.dashboard_filename || 'dashboard.html') + '**',
                     metadata: {
                         tokens: data.tokens_generated || 0,
                         time: data.processing_time_ms ? data.processing_time_ms / 1000 : 0,
@@ -542,10 +542,10 @@ class ChatAPI {
 
         // Dashboard: open interactive HTML in new tab
         if (data.dashboard_base64) {
-            this.triggerDashboardOpen(data.dashboard_base64, data.dashboard_filename || 'dashboard.html');
+            this.triggerDashboardDownload(data.dashboard_base64, data.dashboard_filename || 'dashboard.html');
             return {
                 role: 'assistant',
-                content: '📈 Interactive dashboard generated and opened in a new tab: **' + (data.dashboard_filename || 'dashboard.html') + '**',
+                content: '📈 Dashboard saved to your downloads. Open it in any browser; it needs no internet: **' + (data.dashboard_filename || 'dashboard.html') + '**',
                 metadata: {
                     tokens: data.tokens_generated || 0,
                     time: data.processing_time_ms ? data.processing_time_ms / 1000 : 0,
@@ -657,26 +657,27 @@ class ChatAPI {
         }
     }
 
-    triggerDashboardOpen(base64Data, filename) {
+    /**
+     * Saved, not opened in a tab: a page opened from here would run with this
+     * site's sign-in, and Nextcloud's script rules would leave its charts blank.
+     */
+    triggerDashboardDownload(base64Data, filename) {
         try {
             const bytes = Uint8Array.from(atob(base64Data), c => c.charCodeAt(0));
             const blob = new Blob([bytes], { type: 'text/html' });
             const url = URL.createObjectURL(blob);
-            const tab = window.open(url, '_blank');
-            if (!tab) {
-                // Popup blocked — fall back to download
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = filename;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-            }
-            setTimeout(() => URL.revokeObjectURL(url), 60000);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
         } catch (err) {
-            console.error('Dashboard open failed:', err);
+            console.error('Dashboard download failed:', err);
         }
     }
+
     /**
      * Stop the answer that is streaming now, if any (the chat's Stop button).
      * @returns {boolean} true if there was one to stop
@@ -910,8 +911,8 @@ class ChatAPI {
                             }
                             // Dashboard: open interactive HTML in new tab
                             if (chunk.dashboard_base64) {
-                                this.triggerDashboardOpen(chunk.dashboard_base64, chunk.dashboard_filename || 'dashboard.html');
-                                fullContent = '📈 Interactive dashboard generated and opened in a new tab: **' + (chunk.dashboard_filename || 'dashboard.html') + '**';
+                                this.triggerDashboardDownload(chunk.dashboard_base64, chunk.dashboard_filename || 'dashboard.html');
+                                fullContent = '📈 Dashboard saved to your downloads. Open it in any browser; it needs no internet: **' + (chunk.dashboard_filename || 'dashboard.html') + '**';
                                 onStream(fullContent, true, chunk.audit_id || null);
                                 return { role: 'assistant', content: fullContent,
                                          metadata: { tokens: chunk.tokens_generated || 0, model: 'Boudica', dashboard: true } };
@@ -996,8 +997,8 @@ class ChatAPI {
                         }
                         // Dashboard: open interactive HTML in new tab
                         if (chunk.dashboard_base64) {
-                            this.triggerDashboardOpen(chunk.dashboard_base64, chunk.dashboard_filename || 'dashboard.html');
-                            fullContent = '📈 Interactive dashboard generated and opened in a new tab: **' + (chunk.dashboard_filename || 'dashboard.html') + '**';
+                            this.triggerDashboardDownload(chunk.dashboard_base64, chunk.dashboard_filename || 'dashboard.html');
+                            fullContent = '📈 Dashboard saved to your downloads. Open it in any browser; it needs no internet: **' + (chunk.dashboard_filename || 'dashboard.html') + '**';
                             onStream && onStream(fullContent, true, chunk.audit_id || null);
                             return { role: 'assistant', content: fullContent,
                                      metadata: { tokens: chunk.tokens_generated || 0, model: chunk.model || 'Boudica', dashboard: true } };
