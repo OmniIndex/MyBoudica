@@ -80,6 +80,8 @@ services:
       - ../../nextcloud/boudicadashboard:/var/www/html/custom_apps/boudicadashboard
       - ../../nextcloud/boudicanarrate:/var/www/html/custom_apps/boudicanarrate
       - ../../nextcloud/boudicapod:/var/www/html/custom_apps/boudicapod
+      # Homework helper: off until turned on (Apps page, or occ app:enable boudicahomework)
+      - ../../nextcloud/boudicahomework:/var/www/html/custom_apps/boudicahomework
       # janus-pp-rec's output (boudicaai's JanusRecordingMonitor.php scans
       # this path) - shared with the janus service below.
       - janus_recordings:/mnt/janus-recordings:ro
@@ -145,6 +147,8 @@ services:
       - ../../nextcloud/boudicadashboard:/var/www/html/custom_apps/boudicadashboard
       - ../../nextcloud/boudicanarrate:/var/www/html/custom_apps/boudicanarrate
       - ../../nextcloud/boudicapod:/var/www/html/custom_apps/boudicapod
+      # Homework helper: off until turned on (Apps page, or occ app:enable boudicahomework)
+      - ../../nextcloud/boudicahomework:/var/www/html/custom_apps/boudicahomework
       # JanusTranscribeJob (boudicaai background job, runs via this
       # container's cron.php loop) needs the same recordings mount the
       # main nextcloud service has - without it, /mnt/janus-recordings

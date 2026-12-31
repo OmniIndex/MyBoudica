@@ -29,6 +29,7 @@ Each app is an independent Nextcloud app in [`nextcloud/`](nextcloud/), versione
 | **Boudica Code** | `boudicacode` | A code workspace with Boudica alongside |
 | **Boudica Narrate** | `boudicanarrate` | Voice-overs for screen recordings |
 | **Boudica Pod** | `boudicapod` | Podcast-style discussions about your own files |
+| **Boudica Homework** | `boudicahomework` | A study helper that teaches instead of giving the answer (off until an administrator turns it on) |
 | **Boudica Dashboard** | `boudicadashboard` | Usage and security figures for admins |
 | **Boudica file encryption** | `boudicacrypt` | Nextcloud encryption with keys held by Boudica |
 
@@ -92,6 +93,14 @@ Turn your documents and images into a podcast-style discussion.
 - The script shows what the check changed.
 
 Narrate and Pod need the Boudica server's `narrate` service.
+
+### Boudica Homework (`boudicahomework`)
+
+Help with school work that leaves the work to the pupil. It's off until an administrator turns it on.
+
+- Shows the method, works through a different example and says what the first step is.
+- **Quiz me** and **Check my working**, with a worksheet, notes or a photo.
+- A second check reads every reply first. If it gives the answer away, it is written again.
 
 ### Boudica Dashboard (`boudicadashboard`)
 

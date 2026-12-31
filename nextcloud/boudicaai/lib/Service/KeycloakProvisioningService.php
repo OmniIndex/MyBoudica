@@ -154,6 +154,12 @@ class KeycloakProvisioningService {
             ]);
             $this->config->deleteUserValue($uid, 'boudicaai', 'boudica_api_key');
         }
-        return $this->ensureApiKey($uid, $name);
+        $new = $this->ensureApiKey($uid, $name);
+        if ($new === null && $existing !== '') {
+            // No new key (a suspended person): the old one stays on file, so it
+            // works again if they are re-enabled.
+            $this->config->setUserValue($uid, 'boudicaai', 'boudica_api_key', $existing);
+        }
+        return $new;
     }
 }

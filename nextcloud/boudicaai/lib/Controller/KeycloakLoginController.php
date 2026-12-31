@@ -102,6 +102,7 @@ class KeycloakLoginController extends Controller {
         private ISecureRandom $secureRandom,
         private KeycloakProvisioningService $provisioningService,
         private LoggerInterface $logger,
+        private \OCA\BoudicaAi\Service\SuspensionService $suspension,
     ) {
         parent::__construct($appName, $request);
         $this->httpClient = new Client(['timeout' => 15]);
@@ -238,6 +239,12 @@ class KeycloakLoginController extends Controller {
             if ($user === null) {
                 return $this->errorPage($this->l()->t('Sign-in failed (could not create your account). Please try again.'));
             }
+        }
+
+        // Boudica has just said "allowed": someone re-enabled there gets in now,
+        // not at the next minute's check.
+        if ($result === 'allowed') {
+            $this->suspension->apply($user, false);
         }
 
         if (!$this->userSession->login($email, $password)) {

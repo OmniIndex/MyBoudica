@@ -1,0 +1,39 @@
+<?xml version="1.0"?>
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+    <id>boudicahomework</id>
+    <name>Boudica Homework</name>
+    <summary>A study helper that teaches instead of giving the answer.</summary>
+    <description><![CDATA[
+Ask about school work and Boudica shows the method, works through a different
+example and says what the first step is. The pupil does the work, and Boudica
+checks it. Every reply is checked before it is shown, so that it doesn't give
+the answer away.
+
+- Quiz me: questions on a topic or on your own notes.
+- Check my working: says which step went wrong, not the right answer.
+- Attach a worksheet, notes or a photo.
+- School years for England, Northern Ireland, Scotland and Wales.
+
+Everything runs on your own Boudica server.
+    ]]></description>
+    <version>0.1.0</version>
+    <licence>agpl</licence>
+    <author>OmniIndex</author>
+    <namespace>BoudicaHomework</namespace>
+    <category>tools</category>
+    <bugs>https://omniindex.io</bugs>
+
+    <dependencies>
+        <nextcloud min-version="27" max-version="34"/>
+    </dependencies>
+
+    <navigations>
+        <navigation>
+            <name>Homework</name>
+            <route>boudicahomework.page.index</route>
+            <icon>app.svg</icon>
+            <order>12</order>
+        </navigation>
+    </navigations>
+</info>
